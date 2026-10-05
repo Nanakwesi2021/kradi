@@ -1,0 +1,1024 @@
+/**
+ * KREDI database schema (PostgreSQL).
+ *
+ * Money: every amount is an integer number of centimes ("minor units") with an
+ * explicit currency column. Columns are bigint in Postgres and mapped to JS
+ * numbers; the domain layer rejects anything outside Number.MAX_SAFE_INTEGER.
+ *
+ * Tenancy: the tenant boundary is the shop. Every tenant-owned row carries
+ * shop_id, and every domain query filters by the shop resolved from the
+ * server-side session, never by an id supplied by the client.
+ *
+ * Immutability: ledger_transactions and audit_logs are append-only. A trigger
+ * in the migration rejects UPDATE and DELETE on both tables.
+ */
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const money = (name: string) => bigint(name, { mode: "number" });
+
+export const localeEnum = pgEnum("locale", ["fr", "ar", "en"]);
+export const userStatusEnum = pgEnum("user_status", ["active", "suspended"]);
+export const recordStatusEnum = pgEnum("record_status", ["active", "suspended", "closed"]);
+export const staffRoleEnum = pgEnum("staff_role", ["owner", "manager", "staff"]);
+export const txTypeEnum = pgEnum("tx_type", ["credit", "payment", "reversal", "adjustment"]);
+export const txStatusEnum = pgEnum("tx_status", ["pending", "posted", "failed", "cancelled"]);
+export const txSourceEnum = pgEnum("tx_source", ["merchant_app", "offline_sync", "customer_app", "payment_provider", "admin_correction"]);
+/**
+ * Merchant lifecycle (Phase 7 §12). See docs/architecture.md › Administration.
+ * pending      created, awaiting review (reserved: onboarding is self-service today)
+ * active       full use
+ * restricted   can sign in, read, record payments; no new credit, cash sale or customer
+ * suspended    temporarily stopped by KREDI: no merchant activity, nothing synced
+ * deactivated  closed for good (by request or decision); history kept
+ * rejected     application refused; never active
+ */
+export const merchantStatusEnum = pgEnum("merchant_status", ["pending", "active", "restricted", "suspended", "deactivated", "rejected"]);
+/** Phase 7 §4: explicit platform roles; there is no single unrestricted admin. */
+export const adminRoleEnum = pgEnum("admin_role", [
+  "platform_owner",
+  "platform_admin",
+  "operations_admin",
+  "support_admin",
+  "finance_admin",
+  "security_admin",
+  "analytics_admin",
+]);
+export const supportCategoryEnum = pgEnum("support_category", [
+  "account_access",
+  "transaction_issue",
+  "payment_issue",
+  "notification_issue",
+  "sync_issue",
+  "dispute",
+  "merchant_account",
+  "other",
+]);
+export const supportPriorityEnum = pgEnum("support_priority", ["low", "normal", "high", "urgent"]);
+export const supportStatusEnum = pgEnum("support_status", ["open", "in_progress", "waiting_for_user", "waiting_for_provider", "resolved", "closed"]);
+export const incidentSeverityEnum = pgEnum("incident_severity", ["p1", "p2", "p3", "p4"]);
+export const incidentStatusEnum = pgEnum("incident_status", ["investigating", "identified", "monitoring", "resolved"]);
+export const platformServiceEnum = pgEnum("platform_service", ["api", "database", "payments", "notifications", "sync", "admin"]);
+export const paymentMethodEnum = pgEnum("payment_method", ["cash", "card", "mobile_wallet", "bank_transfer", "other"]);
+/** Digital payment lifecycle (Phase 5, docs/payments.md). "reversed" is legacy and unused. */
+export const paymentStatusEnum = pgEnum("payment_status", [
+  "pending",
+  "succeeded",
+  "failed",
+  "reversed",
+  "initiated",
+  "processing",
+  "cancelled",
+  "expired",
+  "refunded",
+]);
+export const otpPurposeEnum = pgEnum("otp_purpose", ["login"]);
+/** delivered is written only from a provider delivery receipt, never assumed. State machine: docs/notifications.md. */
+export const notificationStatusEnum = pgEnum("notification_status", ["queued", "sent", "delivered", "failed", "skipped", "processing", "retrying"]);
+export const notificationChannelEnum = pgEnum("notification_channel", ["sms", "whatsapp", "email", "push"]);
+export const disputeStatusEnum = pgEnum("dispute_status", ["open", "under_review", "resolved", "rejected"]);
+export const reconciliationResultEnum = pgEnum("reconciliation_result", ["match", "mismatch"]);
+
+// ---------------------------------------------------------------- identity
+
+export const users = pgTable("users", {
+  id: id(),
+  phone: text("phone").notNull().unique(), // E.164, e.g. +212661234567
+  name: text("name"),
+  /** preferred_language (Phase 5 §53). Always written explicitly by the app
+   * (resolved locale); the DB default cannot use a value added in the same migration. */
+  locale: localeEnum("locale").notNull().default("fr"),
+  status: userStatusEnum("status").notNull().default("active"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const otpChallenges = pgTable(
+  "otp_challenges",
+  {
+    id: id(),
+    phone: text("phone").notNull(),
+    purpose: otpPurposeEnum("purpose").notNull().default("login"),
+    codeHash: text("code_hash").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("otp_phone_created_idx").on(t.phone, t.createdAt)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    tokenHash: text("token_hash").notNull().unique(),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    /** Last time the person proved possession of their phone (login or step-up OTP). */
+    reauthenticatedAt: timestamp("reauthenticated_at", { withTimezone: true }),
+    /** Client address at login, for session review (Phase 7 §54). */
+    ip: text("ip"),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+// ---------------------------------------------------------------- merchant / shop
+
+export const merchants = pgTable("merchants", {
+  id: id(),
+  ownerUserId: uuid("owner_user_id").notNull().references(() => users.id),
+  businessName: text("business_name").notNull(),
+  status: merchantStatusEnum("status").notNull().default("active"),
+  /** Why the current status was set by KREDI (suspension, restriction…). */
+  statusReason: text("status_reason"),
+  statusChangedAt: timestamp("status_changed_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const shops = pgTable(
+  "shops",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    name: text("name").notNull(),
+    addressArea: text("address_area"),
+    currency: text("currency").notNull().default("MAD"),
+    timezone: text("timezone").notNull().default("Africa/Casablanca"),
+    status: recordStatusEnum("status").notNull().default("active"),
+    /** null = no default limit (unlimited) for new customers */
+    defaultCreditLimitMinor: money("default_credit_limit_minor"),
+    overdueAfterDays: integer("overdue_after_days").notNull().default(30),
+    /** owner may push a customer above their limit (with audit) */
+    allowOwnerOverLimit: boolean("allow_owner_over_limit").notNull().default(true),
+    notifyCustomers: boolean("notify_customers").notNull().default(true),
+    /** hard cap for one transaction, guards against typos (10 000,00 MAD) */
+    maxTransactionMinor: money("max_transaction_minor").notNull().default(1_000_000),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("shops_currency_mad", sql`${t.currency} = 'MAD'`)],
+);
+
+export const staffMembers = pgTable(
+  "staff_members",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    role: staffRoleEnum("role").notNull(),
+    displayName: text("display_name").notNull(),
+    status: recordStatusEnum("status").notNull().default("active"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("staff_shop_user_uq").on(t.shopId, t.userId), index("staff_user_idx").on(t.userId)],
+);
+
+// ---------------------------------------------------------------- customers
+
+/** A person, identified by phone. Holds no shop data and no name, so one
+ * merchant can never learn what another merchant calls this customer. */
+export const customers = pgTable("customers", {
+  id: id(),
+  phone: text("phone").notNull().unique(),
+  /** The person's own choices, set from the customer app. Transactional
+   * messages only; KREDI sends no marketing through this channel. */
+  smsOptOut: boolean("sms_opt_out").notNull().default(false),
+  whatsappOptIn: boolean("whatsapp_opt_in").notNull().default(false),
+  /** Language the customer chose in the customer app; null = use the shop's. */
+  preferredLocale: localeEnum("preferred_locale"),
+  /** Preferred channel; used only if that channel is configured, else SMS. */
+  preferredChannel: notificationChannelEnum("preferred_channel").notNull().default("sms"),
+  /** Optional, for transactional email (receipts, account access) when email is configured. */
+  email: text("email"),
+  createdAt: createdAt(),
+});
+
+/** The customer's account at one shop (the "page" in the carnet). */
+export const customerAccounts = pgTable(
+  "customer_accounts",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    customerId: uuid("customer_id").notNull().references(() => customers.id),
+    displayName: text("display_name").notNull(),
+    /** displayName folded for search (case, accents, Arabic letter variants); see lib/search.ts. */
+    nameSearch: text("name_search").notNull().default(""),
+    /** Short practical note ("paie le vendredi"). Never a score; ≤ 200 chars. */
+    notes: text("notes"),
+    /** null = unlimited */
+    creditLimitMinor: money("credit_limit_minor"),
+    /** Cached sum of posted ledger effects. Written only by the ledger service
+     * inside the same DB transaction as the ledger insert (row locked). */
+    balanceMinor: money("balance_minor").notNull().default(0),
+    currency: text("currency").notNull().default("MAD"),
+    status: recordStatusEnum("status").notNull().default("active"),
+    lastPaymentAt: timestamp("last_payment_at", { withTimezone: true }),
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Operation id of an offline creation (Phase 6): a retried sync returns this account instead of a duplicate. */
+    clientOperationId: text("client_operation_id"),
+  },
+  (t) => [
+    uniqueIndex("accounts_shop_customer_uq").on(t.shopId, t.customerId),
+    uniqueIndex("accounts_shop_client_op_uq").on(t.shopId, t.clientOperationId),
+    /** Target of the composite FK that binds every ledger row to its account's shop. */
+    uniqueIndex("accounts_id_shop_uq").on(t.id, t.shopId),
+    index("accounts_shop_balance_idx").on(t.shopId, t.balanceMinor, t.id),
+    index("accounts_shop_name_idx").on(t.shopId, t.displayName),
+    index("accounts_shop_name_search_idx").on(t.shopId, t.nameSearch),
+    index("accounts_shop_activity_idx").on(t.shopId, t.lastActivityAt),
+    check("accounts_limit_nonneg", sql`${t.creditLimitMinor} is null or ${t.creditLimitMinor} >= 0`),
+    /** Decision D-11: no prepaid credit, a customer never has a negative balance. */
+    check("accounts_balance_nonneg", sql`${t.balanceMinor} >= 0`),
+    check("accounts_currency_mad", sql`${t.currency} = 'MAD'`),
+  ],
+);
+
+// ---------------------------------------------------------------- ledger
+
+export const ledgerTransactions = pgTable(
+  "ledger_transactions",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    accountId: uuid("account_id").notNull(),
+    /** 1, 2, 3… per account, in posting order. With balance_after it forms a
+     * chain the database verifies on insert (see migration 0002). */
+    accountSeq: bigint("account_seq", { mode: "number" }).notNull(),
+    type: txTypeEnum("type").notNull(),
+    /** Always positive. */
+    amountMinor: money("amount_minor").notNull(),
+    /** Signed impact on what the customer owes: credit > 0, payment < 0. */
+    effectMinor: money("effect_minor").notNull(),
+    /** Account balance immediately after this transaction was posted. */
+    balanceAfterMinor: money("balance_after_minor").notNull(),
+    currency: text("currency").notNull().default("MAD"),
+    /** Stored status is "posted" for every row written today. "Reversed" is
+     * derived from the existence of a reversal row (the original never changes). */
+    status: txStatusEnum("status").notNull().default("posted"),
+    /** Human-readable reference shown on receipts (e.g. K-7F3A2Q9C). */
+    reference: text("reference").notNull().unique(),
+    note: text("note"),
+    paymentMethod: paymentMethodEnum("payment_method"),
+    /** For reversals: the transaction being reversed (same account, enforced). */
+    reversesTransactionId: uuid("reverses_transaction_id").unique(),
+    reason: text("reason"),
+    source: txSourceEnum("source").notNull(),
+    /** Idempotency key, mandatory, unique per shop. */
+    clientOperationId: text("client_operation_id").notNull(),
+    /** When the merchant recorded it on the phone (offline operations). */
+    clientRecordedAt: timestamp("client_recorded_at", { withTimezone: true }),
+    deviceId: text("device_id"),
+    sessionId: uuid("session_id"),
+    metadata: jsonb("metadata").notNull().default({}),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    postedAt: timestamp("posted_at", { withTimezone: true }).notNull().defaultNow(),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("ledger_shop_client_op_uq").on(t.shopId, t.clientOperationId),
+    uniqueIndex("ledger_account_seq_uq").on(t.accountId, t.accountSeq),
+    /** Target of the reversal FK (a reversal must stay inside the account). */
+    uniqueIndex("ledger_id_account_uq").on(t.id, t.accountId),
+    index("ledger_shop_created_idx").on(t.shopId, t.createdAt, t.id),
+    foreignKey({
+      name: "ledger_account_shop_fk",
+      columns: [t.accountId, t.shopId],
+      foreignColumns: [customerAccounts.id, customerAccounts.shopId],
+    }),
+    foreignKey({
+      name: "ledger_reverses_same_account_fk",
+      columns: [t.reversesTransactionId, t.accountId],
+      foreignColumns: [t.id, t.accountId],
+    }),
+    check("ledger_amount_positive", sql`${t.amountMinor} > 0`),
+    check("ledger_currency_mad", sql`${t.currency} = 'MAD'`),
+    check("ledger_seq_positive", sql`${t.accountSeq} > 0`),
+    check(
+      "ledger_effect_sign",
+      sql`(${t.type} = 'credit' and ${t.effectMinor} = ${t.amountMinor})
+       or (${t.type} = 'payment' and ${t.effectMinor} = -${t.amountMinor})
+       or (${t.type} in ('reversal','adjustment') and abs(${t.effectMinor}) = ${t.amountMinor})`,
+    ),
+    check(
+      "ledger_reversal_link",
+      sql`(${t.type} = 'reversal') = (${t.reversesTransactionId} is not null)`,
+    ),
+    check("ledger_payment_method", sql`(${t.type} = 'payment') = (${t.paymentMethod} is not null)`),
+  ],
+);
+
+/** Cash sales: counted in "ventes du jour", never touch a customer account. */
+export const cashSales = pgTable(
+  "cash_sales",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    amountMinor: money("amount_minor").notNull(),
+    currency: text("currency").notNull().default("MAD"),
+    note: text("note"),
+    clientOperationId: text("client_operation_id"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("cash_sales_shop_client_op_uq").on(t.shopId, t.clientOperationId),
+    index("cash_sales_shop_created_idx").on(t.shopId, t.createdAt),
+    check("cash_sales_amount_positive", sql`${t.amountMinor} > 0`),
+  ],
+);
+
+/**
+ * A customer's request to pay part or all of their balance online (Phase 5).
+ * Provider state lives here and in payment_attempts; the ledger is touched
+ * only once, after the provider confirmed the payment and amount/currency
+ * matched, with client_operation_id = payments.id (idempotent).
+ */
+export const payments = pgTable(
+  "payments",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    accountId: uuid("account_id").notNull().references(() => customerAccounts.id),
+    provider: text("provider").notNull(),
+    /** Provider reference of the attempt that succeeded (or the latest attempt). */
+    providerReference: text("provider_reference"),
+    amountMinor: money("amount_minor").notNull(),
+    currency: text("currency").notNull().default("MAD"),
+    /** Always written explicitly (starts at "initiated"); see users.locale for why the default is old. */
+    status: paymentStatusEnum("status").notNull().default("pending"),
+    /** Client idempotency key: one payment per key and initiator. */
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    ledgerTransactionId: uuid("ledger_transaction_id").references(() => ledgerTransactions.id),
+    /** not_posted | posted | needs_review (provider took money that could not be posted). */
+    ledgerStatus: text("ledger_status").notNull().default("not_posted"),
+    reviewReason: text("review_reason"),
+    refundedMinor: money("refunded_minor").notNull().default(0),
+    failureReason: text("failure_reason"),
+    initiatedBy: uuid("initiated_by").notNull().references(() => users.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    succeededAt: timestamp("succeeded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("payments_amount_positive", sql`${t.amountMinor} > 0`),
+    check("payments_currency_mad", sql`${t.currency} = 'MAD'`),
+    check("payments_refund_bounded", sql`${t.refundedMinor} >= 0 and ${t.refundedMinor} <= ${t.amountMinor}`),
+    index("payments_shop_created_idx").on(t.shopId, t.createdAt),
+    index("payments_account_idx").on(t.accountId, t.createdAt),
+    index("payments_status_idx").on(t.status, t.expiresAt),
+    uniqueIndex("payments_ledger_tx_uq").on(t.ledgerTransactionId),
+  ],
+);
+
+/** One call to the provider for a payment (first try or retry). */
+export const paymentAttempts = pgTable(
+  "payment_attempts",
+  {
+    id: id(),
+    paymentId: uuid("payment_id").notNull().references(() => payments.id),
+    attemptNo: integer("attempt_no").notNull(),
+    provider: text("provider").notNull(),
+    providerReference: text("provider_reference"),
+    status: paymentStatusEnum("status").notNull().default("pending"),
+    /** Sent to the provider so a retried create call never opens two sessions. */
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    checkoutUrl: text("checkout_url"),
+    failureReason: text("failure_reason"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("payment_attempts_no_uq").on(t.paymentId, t.attemptNo),
+    uniqueIndex("payment_attempts_provider_ref_uq").on(t.provider, t.providerReference),
+  ],
+);
+
+/** Append-only history of payment state changes (who/what moved it, from → to). */
+export const paymentEvents = pgTable(
+  "payment_events",
+  {
+    id: id(),
+    paymentId: uuid("payment_id").notNull().references(() => payments.id),
+    attemptId: uuid("attempt_id").references(() => paymentAttempts.id),
+    fromStatus: text("from_status"),
+    toStatus: text("to_status").notNull(),
+    source: text("source").notNull(), // customer | webhook | provider_check | expiry | reconciliation | admin | merchant
+    detail: jsonb("detail").notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("payment_events_payment_idx").on(t.paymentId, t.createdAt)],
+);
+
+/** Every webhook received, accepted or not (traceability, replay protection). */
+export const paymentWebhooks = pgTable(
+  "payment_webhooks",
+  {
+    id: id(),
+    provider: text("provider").notNull(),
+    providerEventId: text("provider_event_id"),
+    signatureValid: boolean("signature_valid").notNull(),
+    /** accepted | duplicate | rejected | ignored */
+    outcome: text("outcome").notNull(),
+    rejectReason: text("reject_reason"),
+    providerReference: text("provider_reference"),
+    paymentId: uuid("payment_id").references(() => payments.id),
+    attemptId: uuid("attempt_id").references(() => paymentAttempts.id),
+    shopId: uuid("shop_id").references(() => shops.id),
+    /** Parsed event fields only (no raw body, no card data). */
+    payload: jsonb("payload").notNull().default({}),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    processingMs: integer("processing_ms"),
+  },
+  (t) => [
+    uniqueIndex("payment_webhooks_event_uq").on(t.provider, t.providerEventId),
+    index("payment_webhooks_received_idx").on(t.receivedAt),
+    index("payment_webhooks_payment_idx").on(t.paymentId),
+  ],
+);
+
+/** Money returned through the provider. Distinct from a ledger reversal (which it then triggers). */
+export const paymentRefunds = pgTable(
+  "payment_refunds",
+  {
+    id: id(),
+    paymentId: uuid("payment_id").notNull().references(() => payments.id),
+    amountMinor: money("amount_minor").notNull(),
+    status: text("status").notNull().default("pending"), // pending | succeeded | failed
+    providerReference: text("provider_reference"),
+    reversalTransactionId: uuid("reversal_transaction_id").references(() => ledgerTransactions.id),
+    requestedBy: uuid("requested_by").notNull().references(() => users.id),
+    failureReason: text("failure_reason"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("payment_refunds_amount_positive", sql`${t.amountMinor} > 0`), uniqueIndex("payment_refunds_one_per_payment").on(t.paymentId)],
+);
+
+/** Payment ↔ provider ↔ ledger reconciliation findings. Never auto-repaired. */
+export const paymentReconciliationFindings = pgTable(
+  "payment_reconciliation_findings",
+  {
+    id: id(),
+    runId: uuid("run_id").notNull(),
+    paymentId: uuid("payment_id").references(() => payments.id),
+    ledgerTransactionId: uuid("ledger_transaction_id"),
+    result: reconciliationResultEnum("result").notNull(),
+    kind: text("kind").notNull(), // provider_status | provider_amount | provider_currency | ledger_missing | ledger_amount | ledger_orphan | provider_unreachable
+    kredi: jsonb("kredi").notNull().default({}),
+    provider: jsonb("provider").notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("payment_recon_run_idx").on(t.runId, t.result)],
+);
+
+/** Replay protection for money-moving requests (online and offline sync). */
+export const idempotencyKeys = pgTable(
+  "idempotency_keys",
+  {
+    id: id(),
+    scope: text("scope").notNull(), // shop id or user id
+    key: text("key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    responseJson: jsonb("response_json").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("idem_scope_key_uq").on(t.scope, t.key)],
+);
+
+// ---------------------------------------------------------------- qr, notifications, disputes, audit
+
+export const qrTokens = pgTable(
+  "qr_tokens",
+  {
+    id: id(),
+    tokenHash: text("token_hash").notNull().unique(),
+    kind: text("kind").notNull(), // "customer"
+    accountId: uuid("account_id").notNull().references(() => customerAccounts.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    /** Single use: set when a merchant resolves it; a second scan is refused. */
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("qr_account_idx").on(t.accountId)],
+);
+
+/** Outbox. Rows are created in the same DB transaction as the business event;
+ * a worker (Phase 4) delivers them. Failure never rolls back the event. */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: id(),
+    shopId: uuid("shop_id").references(() => shops.id),
+    recipientPhone: text("recipient_phone").notNull(),
+    channel: notificationChannelEnum("channel").notNull().default("sms"),
+    template: text("template").notNull(),
+    /** Version of src/notifications/templates used to render it. */
+    templateVersion: integer("template_version").notNull().default(1),
+    locale: localeEnum("locale").notNull().default("fr"),
+    payload: jsonb("payload").notNull(),
+    status: notificationStatusEnum("status").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    providerReference: text("provider_reference"),
+    lastError: text("last_error"),
+    /** The domain event that produced it (one message per event, at most). */
+    eventId: uuid("event_id"),
+    accountId: uuid("account_id"),
+    transactionId: uuid("transaction_id"),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("notifications_shop_created_idx").on(t.shopId, t.createdAt),
+    index("notifications_status_idx").on(t.status, t.nextAttemptAt),
+    uniqueIndex("notifications_event_uq").on(t.eventId),
+    index("notifications_tx_idx").on(t.transactionId),
+    index("notifications_provider_ref_idx").on(t.providerReference),
+  ],
+);
+
+/** Development-only message sink (OTP codes, SMS previews). Never read in production. */
+export const devOutbox = pgTable("dev_outbox", {
+  id: id(),
+  recipientPhone: text("recipient_phone").notNull(),
+  body: text("body").notNull(),
+  createdAt: createdAt(),
+});
+
+export const disputes = pgTable("disputes", {
+  id: id(),
+  shopId: uuid("shop_id").notNull().references(() => shops.id),
+  accountId: uuid("account_id").notNull().references(() => customerAccounts.id),
+  transactionId: uuid("transaction_id").notNull().references(() => ledgerTransactions.id),
+  openedBy: uuid("opened_by").notNull().references(() => users.id),
+  reason: text("reason").notNull(),
+  comment: text("comment"),
+  status: disputeStatusEnum("status").notNull().default("open"),
+  resolution: text("resolution"),
+  createdAt: createdAt(),
+});
+
+/**
+ * Domain event log, written in the same DB transaction as the change it
+ * describes (outbox pattern). Notifications, receipts, analytics and future
+ * integrations consume it; nothing in the financial engine waits for them.
+ */
+export const domainEvents = pgTable(
+  "domain_events",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    type: text("type").notNull(),
+    aggregateType: text("aggregate_type").notNull(),
+    aggregateId: uuid("aggregate_id").notNull(),
+    payload: jsonb("payload").notNull(),
+    createdAt: createdAt(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+  },
+  (t) => [index("events_unpublished_idx").on(t.publishedAt, t.createdAt), index("events_aggregate_idx").on(t.aggregateId)],
+);
+
+/**
+ * Product analytics (Phase 4 §52). Privacy by construction: an allow-listed
+ * event name, the shop, a role and a few numeric/enumerated properties. Never
+ * a phone, a name, an amount, an OTP or a free-text field. Not an audit log:
+ * audit_logs stays the record of who did what.
+ */
+export const productEvents = pgTable(
+  "product_events",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    shopId: uuid("shop_id"),
+    role: text("role"),
+    props: jsonb("props").notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("product_events_name_created_idx").on(t.name, t.createdAt), index("product_events_shop_created_idx").on(t.shopId, t.createdAt)],
+);
+
+/**
+ * Shareable receipt links (Phase 5 §42): a random token (only its hash is
+ * stored), 7-day expiry, revocable, access counted. The URL carries no data.
+ */
+export const receiptLinks = pgTable(
+  "receipt_links",
+  {
+    id: id(),
+    tokenHash: text("token_hash").notNull().unique(),
+    transactionId: uuid("transaction_id").notNull().references(() => ledgerTransactions.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    accessCount: integer("access_count").notNull().default(0),
+    lastAccessedAt: timestamp("last_accessed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("receipt_links_tx_idx").on(t.transactionId)],
+);
+
+/** Push notification devices (Phase 5 §39). Provider not configured yet. */
+export const pushDevices = pgTable(
+  "push_devices",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    platform: text("platform").notNull(), // web | android | ios
+    token: text("token").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    status: text("status").notNull().default("active"), // active | revoked
+    lastActiveAt: timestamp("last_active_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("push_devices_user_idx").on(t.userId, t.status)],
+);
+
+/** One delivery attempt of a notification on one channel (NotificationDelivery). */
+export const notificationAttempts = pgTable(
+  "notification_attempts",
+  {
+    id: id(),
+    notificationId: uuid("notification_id").notNull().references(() => notifications.id),
+    attemptNo: integer("attempt_no").notNull(),
+    channel: notificationChannelEnum("channel").notNull(),
+    provider: text("provider").notNull(),
+    status: text("status").notNull(), // sent | failed
+    providerReference: text("provider_reference"),
+    error: text("error"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("notification_attempts_no_uq").on(t.notificationId, t.attemptNo)],
+);
+
+/**
+ * DEVELOPMENT/TEST ONLY: the state of the KREDI sandbox payment provider,
+ * which stands in for a real provider's own system (see
+ * src/integrations/payments/sandbox.ts). KREDI code never reads this table
+ * except through the sandbox adapter, exactly as it would call a provider API.
+ * The adapter refuses to run when NODE_ENV=production.
+ */
+export const sandboxProviderPayments = pgTable("sandbox_provider_payments", {
+  id: id(),
+  reference: text("reference").notNull().unique(),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  amountMinor: money("amount_minor").notNull(),
+  currency: text("currency").notNull(),
+  status: text("status").notNull().default("pending"), // pending | succeeded | failed | cancelled | refunded
+  refundedMinor: money("refunded_minor").notNull().default(0),
+  returnUrl: text("return_url").notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** One reconciliation pass (admin diagnostic). Findings are never auto-repaired. */
+export const reconciliationRuns = pgTable("reconciliation_runs", {
+  id: id(),
+  scope: text("scope").notNull(), // "all" or a shop id
+  startedBy: uuid("started_by").notNull().references(() => users.id),
+  accountsChecked: integer("accounts_checked").notNull(),
+  mismatches: integer("mismatches").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }).notNull(),
+});
+
+export const reconciliationFindings = pgTable(
+  "reconciliation_findings",
+  {
+    id: id(),
+    runId: uuid("run_id").notNull().references(() => reconciliationRuns.id),
+    shopId: uuid("shop_id").notNull(),
+    accountId: uuid("account_id").notNull(),
+    result: reconciliationResultEnum("result").notNull(),
+    storedBalanceMinor: money("stored_balance_minor").notNull(),
+    ledgerBalanceMinor: money("ledger_balance_minor").notNull(),
+    /** first account_seq whose balance_after does not follow from the previous row, if any */
+    chainBreakSeq: bigint("chain_break_seq", { mode: "number" }),
+    detail: text("detail"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("recon_findings_run_idx").on(t.runId, t.result)],
+);
+
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: id(),
+    shopId: uuid("shop_id"),
+    actorUserId: uuid("actor_user_id"),
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id"),
+    requestId: text("request_id"),
+    metadata: jsonb("metadata").notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("audit_shop_created_idx").on(t.shopId, t.createdAt),
+    index("audit_action_idx").on(t.action),
+    index("audit_created_idx").on(t.createdAt, t.id),
+    index("audit_actor_created_idx").on(t.actorUserId, t.createdAt),
+    index("audit_entity_idx").on(t.entityId),
+    index("audit_request_idx").on(t.requestId),
+  ],
+);
+
+/** Rate limiting buckets (OTP requests, verification attempts, reminders). */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    id: id(),
+    bucket: text("bucket").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("rate_limits_bucket_created_idx").on(t.bucket, t.createdAt)],
+);
+
+/**
+ * Phase 6. One installation of the app for one user in one shop. The id is a
+ * random per-install value generated on the device (never hardware data).
+ * Holds what the device last reported about its own queue so operations can
+ * see stuck devices; never a balance.
+ */
+export const syncDevices = pgTable(
+  "sync_devices",
+  {
+    id: id(),
+    deviceId: text("device_id").notNull(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    appVersion: text("app_version"),
+    protocolVersion: integer("protocol_version").notNull(),
+    localSchemaVersion: integer("local_schema_version"),
+    /** Operations still waiting on the device after the last request (reported by the device). */
+    queueSize: integer("queue_size").notNull().default(0),
+    oldestPendingAt: timestamp("oldest_pending_at", { withTimezone: true }),
+    syncRequests: integer("sync_requests").notNull().default(0),
+    firstSeenAt: createdAt(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("sync_devices_device_user_shop_uq").on(t.deviceId, t.userId, t.shopId),
+    index("sync_devices_shop_idx").on(t.shopId, t.lastSeenAt),
+  ],
+);
+
+/**
+ * Phase 6. Server-side record of every offline operation received, keyed by
+ * the client operation id (the idempotency key). Not a ledger: the money is
+ * only ever in ledger_transactions. Used to answer retries, detect a reused
+ * key with another payload, and give operations visibility.
+ */
+export const syncOperations = pgTable(
+  "sync_operations",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    deviceId: text("device_id"),
+    operationId: text("operation_id").notNull(),
+    kind: text("kind").notNull(), // createCustomer | credit | payment | cashSale | reversal
+    payloadHash: text("payload_hash").notNull(),
+    status: text("status").notNull(), // applied | rejected
+    errorCode: text("error_code"),
+    /** Server ids produced by the operation: accountId, transactionId, reference. */
+    result: jsonb("result").$type<{ accountId?: string; transactionId?: string; reference?: string; cashSaleId?: string }>(),
+    protocolVersion: integer("protocol_version").notNull(),
+    clientRecordedAt: timestamp("client_recorded_at", { withTimezone: true }),
+    firstReceivedAt: createdAt(),
+    lastReceivedAt: timestamp("last_received_at", { withTimezone: true }).notNull().defaultNow(),
+    /** How many requests carried this operation (1 = never retried). */
+    receiveCount: integer("receive_count").notNull().default(1),
+    /** Applications refused because the key was reused with another payload. */
+    mismatchCount: integer("mismatch_count").notNull().default(0),
+    /** The operation as received, kept only while it is refused (admin retry, Phase 7 §32). */
+    payload: jsonb("payload"),
+    adminRetries: integer("admin_retries").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("sync_operations_shop_op_uq").on(t.shopId, t.operationId),
+    index("sync_operations_received_idx").on(t.lastReceivedAt),
+    index("sync_operations_status_idx").on(t.status, t.lastReceivedAt),
+    index("sync_operations_device_idx").on(t.deviceId),
+    check("sync_operations_status_chk", sql`${t.status} in ('applied', 'rejected')`),
+  ],
+);
+
+// ---------------------------------------------------------------- administration (Phase 7)
+
+/** Who may administer the platform, with which role. One active role per person. */
+export const platformAdmins = pgTable(
+  "platform_admins",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    role: adminRoleEnum("role").notNull(),
+    status: text("status").notNull().default("active"), // active | revoked
+    reason: text("reason"),
+    grantedBy: uuid("granted_by").references(() => users.id),
+    grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedBy: uuid("revoked_by").references(() => users.id),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("platform_admins_active_user_uq").on(t.userId).where(sql`status = 'active'`),
+    check("platform_admins_status_chk", sql`${t.status} in ('active', 'revoked')`),
+  ],
+);
+
+/**
+ * High-risk admin actions that need a second person (Phase 7 §23). Today:
+ * financial corrections. The request and the decision are different people.
+ */
+export const adminApprovals = pgTable(
+  "admin_approvals",
+  {
+    id: id(),
+    kind: text("kind").notNull(), // transaction_correction
+    status: text("status").notNull().default("pending"), // pending | executed | rejected | cancelled | expired | failed
+    shopId: uuid("shop_id").references(() => shops.id),
+    targetId: uuid("target_id").notNull(),
+    payload: jsonb("payload").notNull(),
+    reason: text("reason").notNull(),
+    requestedBy: uuid("requested_by").notNull().references(() => users.id),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    decidedBy: uuid("decided_by").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    result: jsonb("result"),
+  },
+  (t) => [
+    index("admin_approvals_status_idx").on(t.status, t.requestedAt),
+    uniqueIndex("admin_approvals_pending_target_uq").on(t.kind, t.targetId).where(sql`status = 'pending'`),
+    check("admin_approvals_status_chk", sql`${t.status} in ('pending', 'executed', 'rejected', 'cancelled', 'expired', 'failed')`),
+    check("admin_approvals_two_people", sql`${t.decidedBy} is null or ${t.decidedBy} <> ${t.requestedBy}`),
+  ],
+);
+
+export const supportCases = pgTable(
+  "support_cases",
+  {
+    id: id(),
+    reference: text("reference").notNull().unique(), // CS-XXXXXX
+    subject: text("subject").notNull(),
+    category: supportCategoryEnum("category").notNull(),
+    priority: supportPriorityEnum("priority").notNull().default("normal"),
+    status: supportStatusEnum("status").notNull().default("open"),
+    merchantId: uuid("merchant_id").references(() => merchants.id),
+    shopId: uuid("shop_id").references(() => shops.id),
+    accountId: uuid("account_id").references(() => customerAccounts.id),
+    transactionId: uuid("transaction_id").references(() => ledgerTransactions.id),
+    paymentId: uuid("payment_id").references(() => payments.id),
+    notificationId: uuid("notification_id").references(() => notifications.id),
+    syncOperationId: uuid("sync_operation_id").references(() => syncOperations.id),
+    assignedTo: uuid("assigned_to").references(() => users.id),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    resolution: text("resolution"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("support_cases_status_idx").on(t.status, t.priority, t.updatedAt),
+    index("support_cases_assignee_idx").on(t.assignedTo, t.status),
+    index("support_cases_merchant_idx").on(t.merchantId),
+  ],
+);
+
+/** Append-only case timeline (database trigger refuses UPDATE/DELETE). */
+export const supportCaseEvents = pgTable(
+  "support_case_events",
+  {
+    id: id(),
+    caseId: uuid("case_id").notNull().references(() => supportCases.id),
+    kind: text("kind").notNull(), // created | assigned | note | status_changed | priority_changed | resolved
+    actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+    body: text("body"),
+    fromValue: text("from_value"),
+    toValue: text("to_value"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("support_case_events_case_idx").on(t.caseId, t.createdAt)],
+);
+
+export const incidents = pgTable(
+  "incidents",
+  {
+    id: id(),
+    reference: text("reference").notNull().unique(), // INC-XXXXXX
+    title: text("title").notNull(),
+    severity: incidentSeverityEnum("severity").notNull(),
+    status: incidentStatusEnum("status").notNull().default("investigating"),
+    service: platformServiceEnum("service").notNull(),
+    impact: text("impact").notNull(),
+    resolution: text("resolution"),
+    ownerId: uuid("owner_id").references(() => users.id),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("incidents_status_idx").on(t.status, t.severity)],
+);
+
+export const incidentEvents = pgTable(
+  "incident_events",
+  {
+    id: id(),
+    incidentId: uuid("incident_id").notNull().references(() => incidents.id),
+    kind: text("kind").notNull(), // created | update | status_changed | resolved
+    actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+    body: text("body"),
+    fromValue: text("from_value"),
+    toValue: text("to_value"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("incident_events_incident_idx").on(t.incidentId, t.createdAt)],
+);
+
+/**
+ * Feature flag state (Phase 7 §50). The flags themselves (name, description,
+ * default, scope) are declared in code (src/server/admin/flags.ts); this table
+ * only stores decisions that differ from the default, globally or per shop.
+ */
+export const featureFlagStates = pgTable(
+  "feature_flag_states",
+  {
+    id: id(),
+    flag: text("flag").notNull(),
+    /** null = platform-wide */
+    shopId: uuid("shop_id").references(() => shops.id),
+    enabled: boolean("enabled").notNull(),
+    reason: text("reason").notNull(),
+    updatedBy: uuid("updated_by").notNull().references(() => users.id),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("feature_flag_states_uq").on(t.flag, sql`coalesce(${t.shopId}, '00000000-0000-0000-0000-000000000000'::uuid)`)],
+);
+
+/** Non-secret platform settings (Phase 7 §49), validated against a registry in code. */
+export const platformSettings = pgTable("platform_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedBy: uuid("updated_by").notNull().references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Report exports (Phase 7 §41–43): requested → processing → ready → downloaded; expire after 24 h. */
+export const exportJobs = pgTable(
+  "export_jobs",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    filters: jsonb("filters").notNull(),
+    status: text("status").notNull().default("requested"), // requested | processing | ready | failed | expired
+    includesPersonalData: boolean("includes_personal_data").notNull().default(false),
+    requestedBy: uuid("requested_by").notNull().references(() => users.id),
+    rowCount: integer("row_count"),
+    content: text("content"),
+    error: text("error"),
+    createdAt: createdAt(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    downloads: integer("downloads").notNull().default(0),
+  },
+  (t) => [index("export_jobs_requester_idx").on(t.requestedBy, t.createdAt), index("export_jobs_status_idx").on(t.status, t.createdAt)],
+);

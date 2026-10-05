@@ -1,0 +1,92 @@
+import "server-only";
+import { and, eq, isNull } from "drizzle-orm";
+import type { Db, Executor } from "../db/client";
+import { featureFlagStates, shops } from "../db/schema";
+import { AppError } from "../errors";
+import { adminAudit, authorizeAdmin, requireAdminPermission, requireReason } from "./core";
+import type { Actor } from "../auth/context";
+
+/**
+ * Feature flags (Phase 7 §50–51). The list is closed: a flag exists only if
+ * it is declared here with its description, default and scope, and only if
+ * the server enforces it. Nothing is read from the browser. Turning a flag
+ * off never deletes data or pending work; it refuses new use with a clear
+ * error.
+ */
+export const FLAGS = {
+  online_payments: {
+    description: "Customers can start an online payment (needs a configured provider). Enforced in initiatePayment.",
+    default: true,
+    scope: ["platform", "shop"] as const,
+  },
+  customer_qr: {
+    description: "Customers can show a single-use QR and merchants can resolve it. Enforced in the QR issue and resolve services.",
+    default: true,
+    scope: ["platform", "shop"] as const,
+  },
+  offline_customer_creation: {
+    description: "Customers created offline are accepted at sync. When off, they come back as a conflict (kept on the device); online creation is unaffected.",
+    default: true,
+    scope: ["platform", "shop"] as const,
+  },
+} as const;
+export type FlagKey = keyof typeof FLAGS;
+const NIL = null;
+
+/** Shop decision, else platform decision, else the declared default. */
+export async function isEnabled(db: Executor, flag: FlagKey, shopId?: string | null): Promise<boolean> {
+  const rows = await db
+    .select({ shopId: featureFlagStates.shopId, enabled: featureFlagStates.enabled })
+    .from(featureFlagStates)
+    .where(eq(featureFlagStates.flag, flag));
+  const shop = shopId ? rows.find((r) => r.shopId === shopId) : undefined;
+  const platform = rows.find((r) => r.shopId === NIL);
+  return shop?.enabled ?? platform?.enabled ?? FLAGS[flag].default;
+}
+
+export async function requireFlag(db: Executor, flag: FlagKey, shopId?: string | null) {
+  if (!(await isEnabled(db, flag, shopId))) throw new AppError("FORBIDDEN", { reason: "feature_disabled", flag });
+}
+
+export async function listFlags(db: Db, actor: Actor) {
+  requireAdminPermission(actor, "configuration.view");
+  const rows = await db.select().from(featureFlagStates);
+  return (Object.keys(FLAGS) as FlagKey[]).map((key) => {
+    const platform = rows.find((r) => r.flag === key && r.shopId === null);
+    return {
+      key,
+      description: FLAGS[key].description,
+      default: FLAGS[key].default,
+      scope: FLAGS[key].scope,
+      status: platform?.enabled ?? FLAGS[key].default,
+      platformDecision: platform ? { enabled: platform.enabled, reason: platform.reason, updatedAt: platform.updatedAt } : null,
+      shopOverrides: rows.filter((r) => r.flag === key && r.shopId !== null).map((r) => ({ shopId: r.shopId, enabled: r.enabled, reason: r.reason, updatedAt: r.updatedAt })),
+    };
+  });
+}
+
+export async function setFlag(db: Db, actor: Actor, input: { flag: string; enabled: boolean; shopId?: string | null; reason: string }) {
+  const admin = await authorizeAdmin(db, actor, "flags.update", { entityType: "feature_flag", entityId: input.flag, shopId: input.shopId ?? null });
+  const reason = requireReason(input.reason);
+  if (!(input.flag in FLAGS)) throw new AppError("VALIDATION", { fields: { flag: "unknown" } });
+  const flag = input.flag as FlagKey;
+  if (input.shopId) {
+    const [shop] = await db.select({ id: shops.id }).from(shops).where(eq(shops.id, input.shopId));
+    if (!shop) throw new AppError("NOT_FOUND");
+  }
+  const before = await isEnabled(db, flag, input.shopId);
+  const where = and(eq(featureFlagStates.flag, flag), input.shopId ? eq(featureFlagStates.shopId, input.shopId) : isNull(featureFlagStates.shopId));
+  const [existing] = await db.select({ id: featureFlagStates.id }).from(featureFlagStates).where(where);
+  if (existing) await db.update(featureFlagStates).set({ enabled: input.enabled, reason, updatedBy: admin.userId, updatedAt: new Date() }).where(eq(featureFlagStates.id, existing.id));
+  else await db.insert(featureFlagStates).values({ flag, shopId: input.shopId ?? null, enabled: input.enabled, reason, updatedBy: admin.userId });
+  await adminAudit(db, admin, {
+    action: "admin.flag_changed",
+    permission: "flags.update",
+    entityType: "feature_flag",
+    entityId: flag,
+    shopId: input.shopId ?? null,
+    reason,
+    metadata: { from: before, to: input.enabled, scope: input.shopId ? "shop" : "platform" },
+  });
+  return { flag, enabled: input.enabled, shopId: input.shopId ?? null };
+}

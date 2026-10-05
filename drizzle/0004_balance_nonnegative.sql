@@ -1,0 +1,1 @@
+ALTER TABLE "customer_accounts" ADD CONSTRAINT "accounts_balance_nonneg" CHECK ("customer_accounts"."balance_minor" >= 0);

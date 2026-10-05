@@ -1,0 +1,12 @@
+-- New enum values must be committed before they can be used (PostgreSQL 55P04),
+-- so they are added in their own migration, before 0007.
+ALTER TYPE "public"."locale" ADD VALUE 'en';
+--> statement-breakpointALTER TYPE "public"."notification_channel" ADD VALUE 'email';
+--> statement-breakpointALTER TYPE "public"."notification_channel" ADD VALUE 'push';
+--> statement-breakpointALTER TYPE "public"."notification_status" ADD VALUE 'processing';
+--> statement-breakpointALTER TYPE "public"."notification_status" ADD VALUE 'retrying';
+--> statement-breakpointALTER TYPE "public"."payment_status" ADD VALUE 'initiated';
+--> statement-breakpointALTER TYPE "public"."payment_status" ADD VALUE 'processing';
+--> statement-breakpointALTER TYPE "public"."payment_status" ADD VALUE 'cancelled';
+--> statement-breakpointALTER TYPE "public"."payment_status" ADD VALUE 'expired';
+--> statement-breakpointALTER TYPE "public"."payment_status" ADD VALUE 'refunded';

@@ -52,8 +52,8 @@ export function AdminAction({
   confirm?: boolean;
   danger?: boolean;
   done: string;
-  /** where to go after success (default: refresh in place) */
-  next?: (data: unknown) => string | null;
+  /** where to go after success: a path (e.g. "/admin/incidents/:id") or a resolver (default: refresh in place) */
+  next?: string | ((data: unknown) => string | null);
   size?: "sm" | "md";
 }) {
   const { t, locale } = useI18n();
@@ -95,7 +95,7 @@ export function AdminAction({
     if (r.ok) {
       toast(done);
       setOpen(false);
-      const to = next?.(r.data);
+      const to = typeof next === "function" ? next(r.data) : typeof next === "string" ? next.replace(":id", String((r.data as { id?: string })?.id ?? "")) : null;
       if (to) router.push(to);
       else router.refresh();
       return;

@@ -40,7 +40,7 @@ export default async function Incidents({ searchParams }: { searchParams: Promis
                 { name: "impact", label: t("admin.impact"), type: "textarea", required: true },
               ]}
               done={t("admin.done")}
-              next={(d) => `/admin/incidents/${(d as { id: string }).id}`}
+              next="/admin/incidents/:id"
             />
           ) : null
         }

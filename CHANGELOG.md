@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.7.0 — Phase 7: platform administration and governance
+
+### Major features
+
+- **Platform Administration Console (`/admin`)**: 23 server-rendered administrative pages and workflows built with zero client-side JavaScript for maximum security and performance.
+- **Granular RBAC (7 Roles)**: Replaces legacy `users.is_platform_admin` with 7 dedicated roles in `platform_admins`: `platform_owner`, `platform_admin`, `financial_admin`, `compliance_admin`, `support_lead`, `support_agent`, and `analytics_admin`. Admin sessions are capped at 12 hours.
+- **Step-up Verification**: High-risk actions (merchant restrictions/suspensions, role changes, flag toggles, system settings) enforce step-up re-authentication within 10 minutes via phone OTP.
+- **Two-Person Rule for Corrections**: Administrative corrections to the ledger require dual authorization: an initiator submits an approval request, and an independent second admin reviews and approves or rejects it. Enforced at the database level (`CHECK (requester_user_id != approver_user_id)`). Approved corrections post through the ledger as `admin_correction`.
+- **Merchant Lifecycle Management**: Explicit lifecycle states (`pending`, `active`, `restricted`, `suspended`, `deactivated`, `rejected`). "Restricted" merchants can still collect debt and accept repayments, but cannot issue new credit.
+- **Customer Support Suite**: Search and detail views with least-privilege PII masking (phones masked unless holding `customer.view_pii`), audited access, and ticket tracking.
+- **Unified Global Search**: Multi-domain search across merchants, customers, transactions, payments, and support cases, strictly partitioned by role permissions.
+- **Authoritative Reporting Engine**: Direct calculation of 10 core metrics and 8 standard reports derived exclusively from `ledger_transactions` and trigger-maintained balances. Product analytics are never used for financial reporting.
+- **Asynchronous Background Exports**: Long-running report exports run as background jobs (`export_jobs`), producing UTF-8 BOM CSV files compatible with spreadsheet applications, expiring after 24 hours.
+- **Platform Health & Incident Management**: Subsystem health indicators (API latency, database, payments, notifications, sync) and incident logging with public status exposure (`/api/status`).
+- **Device Catch-Up**: `/api/sync/status` enables offline devices to query the server status of refused or failed operations, supporting operator retries.
+- **Complete Trilingual Localization**: Over 550 new administrative translation keys in English, French, and Moroccan Arabic (Darija), with complete RTL layout support.
+
+### Database changes
+
+- Migration `0009_phase7_admin.sql`:
+  - New tables: `platform_admins`, `admin_approvals`, `support_cases`, `support_case_events`, `incidents`, `incident_events`, `feature_flag_states`, `platform_settings`, `export_jobs`.
+  - Merchant status lifecycle enum: `merchant_status`.
+  - Session tracking: `reauthenticated_at` and `ip` fields.
+  - Sync operations: `payload` and `admin_retries` columns.
+  - Transaction sources: added `admin_correction`.
+  - Audit logging indexes for administrative traceability.
+
+### Security
+
+- Complete non-repudiation: all administrative actions, data views, and state changes generate immutable rows in `audit_logs`.
+- Impersonation explicitly omitted to prevent audit pollution and unauthorized data access.
+- Role-based PII redaction on customer phone numbers and merchant private notes.
+- Step-up verification prevents unauthorized use of unattended admin consoles.
+
+### Tests
+
+- 34 automated Phase 7 tests:
+  - `tests/phase7/rbac.test.ts` (8): full role-by-permission access matrix.
+  - `tests/phase7/admin-flows.test.ts` (11): merchant lifecycle, step-up auth, two-person corrections, support ticketing.
+  - `tests/phase7/admin-ops.test.ts` (9): operator sync retries, health monitors, settings, flags, incidents.
+  - `tests/phase7/reporting.test.ts` (6): mathematical alignment between reports and authoritative ledger transactions.
+- Admin scale test `tests/perf/admin-scale.test.ts` for 1k / 10k / 100k merchants and up to 1M transactions behind `PERF=1`.
+
 ## 0.6.0 — Phase 6: offline-first sync and reliability
 
 ### Major features

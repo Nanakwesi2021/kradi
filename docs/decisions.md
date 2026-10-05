@@ -141,3 +141,36 @@ App version, sync protocol and local schema version are declared in `src/lib/syn
 ## ADR-032 v1 records without an owner (Phase 6)
 
 Local schema v1 did not record who made an operation. Migrated records belong to no one. A record is shown only to a merchant whose shop the server confirms owns that customer, and is sent only after that merchant confirms it is theirs. Cash sales from v1 cannot be verified that way and stay stored but hidden. v1 only ever ran in development builds.
+
+## ADR-033 Platform Administration RBAC with 7 Discrete Roles (Phase 7)
+
+Platform administration replaces the legacy boolean `is_platform_admin` with 7 explicit roles in `platform_admins`: `platform_owner`, `platform_admin`, `financial_admin`, `compliance_admin`, `support_lead`, `support_agent`, and `analytics_admin`. Every admin action is gated by fine-grained permissions. There is no omnipotent superuser; support roles are restricted to masked PII, financial actions require specialized permissions, and admin sessions are strictly capped at 12 hours.
+
+## ADR-034 Step-up Verification for High-Risk Actions (Phase 7)
+
+Critical administrative actions (such as merchant suspension/reactivation, staff disabling, platform settings modification, and admin role assignment) require step-up verification: the admin must have re-authenticated via phone OTP within the last 10 minutes (`reauthenticated_at`). This bounds the impact of unattended workstations or session hijacking without degrading read productivity.
+
+## ADR-035 Two-Person Rule for Platform Ledger Corrections (Phase 7)
+
+No single administrator can unilaterally correct or alter a ledger record. Platform corrections require two distinct individuals: an initiating admin creates a correction request with reason and evidence in `admin_approvals`, and a second authorized admin reviews and approves or rejects it. A database CHECK constraint enforces `requester_user_id != approver_user_id`. When approved, the ledger engine posts an immutable reversal and replacement with `source = 'admin_correction'`.
+
+## ADR-036 Asynchronous CSV Exports with UTF-8 BOM (Phase 7)
+
+Platform exports are executed asynchronously via `export_jobs` rather than synchronous request streaming. Exports generate CSV files prefixed with the UTF-8 Byte Order Mark (`\uFEFF`) to ensure seamless rendering of Arabic, French, and English characters in spreadsheet software such as Microsoft Excel. Export artifacts are securely stored and automatically expire after 24 hours.
+
+## ADR-037 Registry-Enforced Feature Flags and Platform Settings (Phase 7)
+
+Feature flags and system settings are strictly defined in code registries (`src/server/admin/flags.ts` and `src/server/admin/settings.ts`). Dynamic or arbitrary keys cannot be inserted into the database; every flag and setting has a declared type, validator, default value, and permission requirement. Changes are fully audited with before-and-after values.
+
+## ADR-038 Multi-Factor Authentication (MFA) Not Implemented (Phase 7)
+
+True Multi-Factor Authentication (TOTP, FIDO2/WebAuthn, hardware security keys) is NOT implemented. The step-up verification mechanism re-verifies the primary single factor (phone OTP) and is explicitly documented as single-factor step-up, not MFA. True multi-factor authentication is deferred to future enterprise security hardening.
+
+## ADR-039 Impersonation Intentionally Omitted (Phase 7)
+
+Administrative impersonation ("log in as merchant" or "view as customer") is intentionally excluded from the platform (§56). Impersonation obscures non-repudiation, compromises audit integrity, and introduces significant privilege escalation risks. Administrators view merchants and customer accounts strictly through dedicated, audited support screens with masked PII and explicit permission checks.
+
+## ADR-040 Backup and Disaster Recovery Not Configured (Phase 7)
+
+Automated database snapshots, continuous WAL archiving, point-in-time recovery (PITR), and cross-region disaster recovery runbooks are NOT CONFIGURED in the local/development environment. The data model and trigger architecture support full replication and point-in-time audit replay, but physical infrastructure backup automation must be configured upon deployment to managed cloud PostgreSQL.
+

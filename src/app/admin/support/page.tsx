@@ -43,7 +43,7 @@ export default async function Support({ searchParams }: { searchParams: Promise<
                 { name: "note", label: t("admin.note"), type: "textarea" },
               ]}
               done={t("admin.done")}
-              next={(d) => `/admin/support/${(d as { id: string }).id}`}
+              next="/admin/support/:id"
             />
           ) : null
         }

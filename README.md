@@ -6,9 +6,10 @@ Digital neighbourhood credit ledger ("carnet") for Moroccan hanouts. Next.js 16 
 - Approved UX (Phase 1): [docs/design/KREDI_Phase1_UX_Spec.md](docs/design/KREDI_Phase1_UX_Spec.md), tokens in [docs/design/tokens.json](docs/design/tokens.json)
 - Phase 2 implementation report: [docs/PHASE2_REPORT.md](docs/PHASE2_REPORT.md)
 - Phase 4 report (merchant operations, includes the Phase 3 audit): [docs/PHASE4_REPORT.md](docs/PHASE4_REPORT.md)
-- Metric definitions: [docs/financial-metrics.md](docs/financial-metrics.md) (money figures), [docs/product-metrics.md](docs/product-metrics.md) (product analytics)
+- Metric definitions: [docs/financial-metrics.md](docs/financial-metrics.md) (money figures), [docs/product-metrics.md](docs/product-metrics.md) (product analytics), [docs/reporting.md](docs/reporting.md) (platform reporting engine)
 - Phase 6 report (offline-first sync, includes the Phase 1–5 audit): [docs/PHASE6_REPORT.md](docs/PHASE6_REPORT.md)
-- Architecture (incl. offline sync): [docs/architecture.md](docs/architecture.md) · roadmap: [docs/roadmap.md](docs/roadmap.md)
+- Phase 7 report (platform administration & governance): [docs/PHASE7_REPORT.md](docs/PHASE7_REPORT.md)
+- Architecture (incl. offline sync & admin): [docs/architecture.md](docs/architecture.md) · roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Architecture decisions: [docs/decisions.md](docs/decisions.md)
 
 ## Run locally
@@ -25,6 +26,13 @@ Open http://localhost:3000. Without `DATABASE_URL` the app uses an embedded PGli
 
 **Signing in during development:** no SMS provider is integrated yet. With `SMS_PROVIDER=dev-outbox` (default), OTP codes are written to the database and listed at http://localhost:3000/dev/outbox. That page returns 404 in production.
 
+**Platform Administration:** Accessible at http://localhost:3000/admin. Granting platform admin rights during local development requires adding an entry in `platform_admins`:
+```sql
+INSERT INTO platform_admins (user_id, role, reason)
+SELECT id, 'platform_owner', 'bootstrap'
+FROM users WHERE phone = '+212661234567';
+```
+
 ## Scripts
 
 | Command | What it does |
@@ -33,8 +41,9 @@ Open http://localhost:3000. Without `DATABASE_URL` the app uses an embedded PGli
 | `npm run build` | Production build (type-checks) |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint (Next core-web-vitals + TypeScript + `no-console`) |
-| `npm test` | Vitest: unit, integration, financial, security, Phase 4–6 scenario, chaos and offline tests on an in-memory Postgres (PGlite) and an in-memory IndexedDB |
-| `PERF=1 npx vitest run tests/perf` | Scale run: 100/1k/10k customers with 1k/10k/100k transactions; writes `docs/perf/phase4-scale.json` |
+| `npm test` | Vitest: unit, integration, financial, security, Phase 4–7 scenario, chaos and offline tests on an in-memory Postgres (PGlite) and an in-memory IndexedDB |
+| `PERF=1 npx vitest run tests/perf/scale.test.ts` | Phase 4 scale run: 100/1k/10k customers with 1k/10k/100k transactions; writes `docs/perf/phase4-scale.json` |
+| `PERF=1 npx vitest run tests/perf/admin-scale.test.ts` | Phase 7 admin scale run: 1k/10k/100k merchants and up to 1M transactions; writes `docs/perf/phase7-scale.json` |
 | `npm run db:generate` | Generate a SQL migration from `src/server/db/schema.ts` |
 
 ## Configuration

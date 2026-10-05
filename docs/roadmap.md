@@ -12,8 +12,9 @@ What is done is in [CHANGELOG.md](../CHANGELOG.md); how it works is in [architec
 | 4 | Merchant operations, customers, transactions, QR, receipts, notifications |
 | 5 | Payment architecture (sandbox only), notification service, receipts, English/French/Arabic |
 | 6 | Offline-first sync engine, conflicts, device identity, service worker, observability |
+| 7 | Platform administration console, 7 RBAC roles, step-up auth, two-person corrections, reporting & exports, health monitoring |
 
-## Next: production readiness (recommended Phase 7)
+## Next: Pilot & Production Deployment (Phase 8)
 
 Reliability before features. Everything in this list blocks a pilot with real shops.
 
@@ -21,8 +22,7 @@ Reliability before features. Everything in this list blocks a pilot with real sh
 2. **Real devices**: offline QA on low-end Android (Chrome) and iPhone (Safari, home-screen app) on 3G. Check service-worker install and update, IndexedDB eviction under storage pressure, and the 72 h offline window.
 3. **Hosting and operations**: staging environment, managed Postgres, backups and restore drill, migrations pipeline, error tracking, alert delivery (the alert rules exist; nothing pages anyone yet), scheduler for `/api/internal/notifications`.
 4. **Providers**: contract and integrate one SMS provider. Pick a payment provider after verifying the items marked UNVERIFIED (Phase 5 research); the sandbox stays dev-only.
-5. **Phase 5 documentation gaps**: payments/notifications/i18n write-ups and the Phase 5 report (see the Phase 6 report, "Partially completed").
-6. **Offline UX completions**: offline correction (reversal) UI; persist the last successful sync time.
+5. **Pilot merchant onboarding**: structured onboarding, initial carnet import assistance, physical shop collateral (QR stands), and pilot feedback tracking.
 
 ## Later (not before the offline financial workflow is proven in the field)
 

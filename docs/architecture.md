@@ -209,3 +209,80 @@ The merchant is warned before signing out with unsent work. On sign-out:
 | Session | HttpOnly cookie | server-side expiry (30 days) plus the 72 h offline recording window |
 
 Invalidation: after a synced credit, payment or reversal, the cached balance of that account is replaced by the ledger's `balanceAfterMinor`, then `router.refresh()` re-reads server pages. A permission change takes effect on the next request, because membership is loaded per request and never cached on the device.
+
+## Administration (Phase 7)
+
+KREDI's platform administration console (`/admin`) provides full operational oversight, customer support, merchant lifecycle governance, and financial reconciliation. It is built strictly on server components and forms with no client-side state manipulation.
+
+```
+Admin Operator (Browser)
+       │
+       ▼
+Admin Gate: requireAdminPermission(actor, perm) (src/server/admin/core.ts)
+       │
+       ├── Step-Up Verification (≤ 10 min, OTP re-proved) for High-Risk Actions
+       ├── Role-Based Access Control (7 distinct roles in platform_admins)
+       │
+       ▼
+Admin Feature Services (src/server/admin/*)
+  ├── merchants.ts      ── Lifecycle transitions (active, restricted, suspended, etc.)
+  ├── customers.ts      ── Support views (masked PII, audited access)
+  ├── transactions.ts   ── Global search, two-person rule correction requests
+  ├── sync.ts           ── Offline queue diagnostics & operator retries
+  ├── support.ts        ── Support cases & timeline events (append-only)
+  ├── incidents.ts      ── Platform incident tracking & status updates
+  ├── flags.ts          ── Feature flag states (typed registry)
+  ├── settings.ts       ── Platform runtime configuration (typed registry)
+  ├── health.ts         ── Subsystem status (API, DB, payments, sync, notifications)
+  ├── exports.ts        ── Async background export jobs (UTF-8 BOM CSV)
+  └── reporting/        ── Financial & operational metrics calculated from ledger
+       │
+       ▼
+Audit Engine (src/server/domain/audit.ts)
+  └── Writes immutable audit_logs records with actor, IP, action, before/after diffs
+```
+
+### 1. Platform Roles & RBAC Matrix
+
+Legacy `users.is_platform_admin` is replaced by `platform_admins` with 7 least-privilege roles (`src/server/admin/rbac.ts`):
+
+| Role | Primary Responsibility | Key Permissions | PII Exposure |
+|---|---|---|---|
+| `platform_owner` | Full platform administration | All permissions; manages other admins, system settings | Full PII |
+| `platform_admin` | Operational administration | Merchant lifecycle, shops, staff, flags, sync retries | Masked |
+| `financial_admin` | Ledger oversight & corrections | Approves corrections, financial reports, payment reconciliation | Masked |
+| `compliance_admin` | Regulatory & audit governance | View audit logs, security events, disputes, full data export | Full PII |
+| `support_lead` | Escalations & customer support | Re-opens support cases, initiates corrections, views PII | Full PII |
+| `support_agent` | Front-line merchant & customer help | Views merchants, shops, tickets; answers cases | Masked |
+| `analytics_admin` | Business intelligence & reporting | Views reports, dashboard KPIs, non-PII metrics | No PII |
+
+Admin sessions are strictly capped at 12 hours.
+
+### 2. Step-up Verification
+
+Actions classified as high risk (merchant restriction/suspension/reactivation, staff disabling, modifying platform settings or feature flags, granting/revoking admin roles) require recent re-authentication (`reauthenticated_at` within 10 minutes). When expired, the admin must re-enter a fresh OTP sent to their registered phone number.
+
+### 3. Two-Person Rule for Corrections
+
+To preserve financial integrity:
+1. An admin with `transaction.correct` initiates a correction request with reason and evidence.
+2. An independent second admin reviews and approves or rejects the request via `/admin/corrections`.
+3. The database enforces `CHECK (requester_user_id != approver_user_id)` on `admin_approvals`.
+4. When approved, the ledger engine executes `reverseTransaction` with `source = 'admin_correction'`.
+
+### 4. Merchant Lifecycle Governance
+
+Merchants progress through an explicit state machine (`merchants.status`):
+- `pending`: Registered; waiting for administrative activation.
+- `active`: Full platform and merchant app access.
+- `restricted`: Merchant in arrears or under review. New credit issuance is blocked; existing debt collection and online repayments remain enabled.
+- `suspended`: Temporarily blocked due to security or compliance incidents.
+- `deactivated`: Merchant requested account closure. Final state.
+- `rejected`: Onboarding application denied. Final state.
+
+### 5. Reporting and Exports
+
+- **Ledger-Ground Truth**: Financial reports (`src/server/reporting/index.ts`) query `ledger_transactions` and `customer_accounts.balance_minor`. Product analytics are never used for financial metrics.
+- **Asynchronous Jobs**: Large exports run in the background via `export_jobs`.
+- **Excel Compatibility**: CSV files are prefixed with UTF-8 BOM (`\uFEFF`) to prevent corrupting Arabic/French characters in desktop spreadsheet applications.
+

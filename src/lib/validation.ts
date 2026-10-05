@@ -174,6 +174,8 @@ export const schemas = {
   sync: z
     .object({
       protocol: z.number().int().positive().max(1000).optional(),
+      /** Phase 13: the shop the queued operations were recorded in (checked against the session's shop). */
+      shopId: uuid.optional(),
       deviceId: clientContext.deviceId,
       appVersion: z.string().regex(/^[0-9A-Za-z.+-]{1,32}$/).optional(),
       localSchemaVersion: z.number().int().positive().max(1000).optional(),

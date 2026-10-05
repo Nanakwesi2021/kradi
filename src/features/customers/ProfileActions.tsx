@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n/client";
+import type { TKey } from "@/i18n/translate";
 import { formatMoney } from "@/lib/money";
 import { LIMIT_PRESETS_MINOR } from "@/features/onboarding/OnboardingForm";
 
@@ -39,6 +40,7 @@ export function ProfileActions({
     const r = await api(`/api/accounts/${accountId}/reminder`, { body: {} });
     setReminding(false);
     if (r.ok) toast(t("customer.reminderQueued", { name }));
+    else if (r.code === "VALIDATION" && r.fields?.reminder) toast(t("intel.reminderNot", { reason: t(`intel.r_${r.fields.reminder}` as TKey) }), "error");
     else toast(r.code === "VALIDATION" ? t("payment.nothingOwed", { name }) : t(`errors.${r.code}`), "error");
   };
 

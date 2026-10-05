@@ -72,6 +72,7 @@ export const supportCategoryEnum = pgEnum("support_category", [
 ]);
 export const supportPriorityEnum = pgEnum("support_priority", ["low", "normal", "high", "urgent"]);
 export const supportStatusEnum = pgEnum("support_status", ["open", "in_progress", "waiting_for_user", "waiting_for_provider", "resolved", "closed"]);
+export const cohortStatusEnum = pgEnum("cohort_status", ["invited", "onboarding", "active", "paused", "completed", "exited"]);
 export const incidentSeverityEnum = pgEnum("incident_severity", ["p1", "p2", "p3", "p4"]);
 export const incidentStatusEnum = pgEnum("incident_status", ["investigating", "identified", "monitoring", "resolved"]);
 export const platformServiceEnum = pgEnum("platform_service", ["api", "database", "payments", "notifications", "sync", "admin"]);
@@ -139,6 +140,8 @@ export const sessions = pgTable(
     reauthenticatedAt: timestamp("reauthenticated_at", { withTimezone: true }),
     /** Client address at login, for session review (Phase 7 §54). */
     ip: text("ip"),
+    /** Phase 13: the shop this session works in. Re-validated against staff membership on every request. */
+    activeShopId: uuid("active_shop_id"),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
@@ -153,9 +156,26 @@ export const merchants = pgTable("merchants", {
   /** Why the current status was set by KREDI (suspension, restriction…). */
   statusReason: text("status_reason"),
   statusChangedAt: timestamp("status_changed_at", { withTimezone: true }),
+  /** Phase 13: country and currency of the organization, fixed for the Morocco product (CHECKs in migration 0013). */
+  country: text("country").notNull().default("MA"),
+  currency: text("currency").notNull().default("MAD"),
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Phase 13: optional grouping of an organization's shops. Never owns money. */
+export const regions = pgTable(
+  "regions",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    name: text("name").notNull(),
+    status: recordStatusEnum("status").notNull().default("active"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("regions_merchant_name_uq").on(t.merchantId, t.name), uniqueIndex("regions_id_merchant_uq").on(t.id, t.merchantId)],
+);
 
 export const shops = pgTable(
   "shops",
@@ -175,10 +195,12 @@ export const shops = pgTable(
     notifyCustomers: boolean("notify_customers").notNull().default(true),
     /** hard cap for one transaction, guards against typos (10 000,00 MAD) */
     maxTransactionMinor: money("max_transaction_minor").notNull().default(1_000_000),
+    /** Phase 13: optional region of the same organization (composite FK in migration 0013). */
+    regionId: uuid("region_id"),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check("shops_currency_mad", sql`${t.currency} = 'MAD'`)],
+  (t) => [check("shops_currency_mad", sql`${t.currency} = 'MAD'`), index("shops_merchant_region_idx").on(t.merchantId, t.regionId)],
 );
 
 export const staffMembers = pgTable(
@@ -790,6 +812,9 @@ export const syncDevices = pgTable(
     firstSeenAt: createdAt(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
     lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+    /** Phase 13: a revoked device can no longer sync for this user in this shop (its queue stays on the device). */
+    status: text("status").notNull().default("active").$type<"active" | "revoked">(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
   (t) => [
     uniqueIndex("sync_devices_device_user_shop_uq").on(t.deviceId, t.userId, t.shopId),
@@ -1021,4 +1046,542 @@ export const exportJobs = pgTable(
     downloads: integer("downloads").notNull().default(0),
   },
   (t) => [index("export_jobs_requester_idx").on(t.requestedBy, t.createdAt), index("export_jobs_status_idx").on(t.status, t.createdAt)],
+);
+
+/**
+ * Controlled pilot cohorts (Phase 9 §5). Groups merchants and shops into
+ * cohorts with specific rollout percentages, environment, feature sets,
+ * and support ownership.
+ */
+export const pilotCohorts = pgTable("pilot_cohorts", {
+  id: id(),
+  name: text("name").notNull(),
+  code: text("code").notNull().unique(),
+  status: cohortStatusEnum("status").notNull().default("invited"),
+  environment: text("environment").notNull().default("pilot"), // development | staging | pilot | production
+  startDate: timestamp("start_date", { withTimezone: true }),
+  endDate: timestamp("end_date", { withTimezone: true }),
+  rolloutPercentage: integer("rollout_percentage").notNull().default(100),
+  enabledFeatures: jsonb("enabled_features").notNull().default([]),
+  assignedSupportOwner: uuid("assigned_support_owner").references(() => users.id),
+  notes: text("notes"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const pilotCohortMemberships = pgTable(
+  "pilot_cohort_memberships",
+  {
+    id: id(),
+    cohortId: uuid("cohort_id").notNull().references(() => pilotCohorts.id, { onDelete: "cascade" }),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id, { onDelete: "cascade" }),
+    shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("active"), // invited | active | paused | exited
+    addedBy: uuid("added_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("pilot_cohort_memberships_uq").on(t.cohortId, t.shopId),
+    index("pilot_cohort_memberships_shop_idx").on(t.shopId),
+  ],
+);
+
+/**
+ * Pilot feedback & diagnostic reports (Phase 9 §18, §22).
+ * Captures usability ratings and safe diagnostic metadata (never passwords/OTPs/tokens).
+ */
+export const pilotFeedback = pgTable(
+  "pilot_feedback",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").references(() => merchants.id, { onDelete: "set null" }),
+    shopId: uuid("shop_id").references(() => shops.id, { onDelete: "set null" }),
+    submittedBy: uuid("submitted_by").notNull().references(() => users.id),
+    category: text("category").notNull(), // onboarding | credit | payment | balance_trust | offline | qr | general
+    satisfactionScore: integer("satisfaction_score"), // 1-5
+    easeRating: integer("ease_rating"), // 1-5
+    balanceTrustScore: integer("balance_trust_score"), // 1-5
+    painPoint: text("pain_point"),
+    suggestedImprovement: text("suggested_improvement"),
+    diagnosticMetadata: jsonb("diagnostic_metadata"), // safe diagnostic info (appVersion, platform, network, etc.)
+    status: text("status").notNull().default("new"), // new | reviewed | triaged | actioned
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("pilot_feedback_shop_idx").on(t.shopId),
+    index("pilot_feedback_status_idx").on(t.status, t.createdAt),
+  ],
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 11: Growth Engine, CRM, Referrals, Retention & Business Intelligence
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const merchantLifecycleStatusEnum = pgEnum("merchant_lifecycle_status", [
+  "lead",
+  "invited",
+  "registered",
+  "onboarding",
+  "activated",
+  "active",
+  "at_risk",
+  "dormant",
+  "churned",
+  "reactivated",
+]);
+
+export const customerLifecycleStatusEnum = pgEnum("customer_lifecycle_status", [
+  "invited",
+  "registered",
+  "active",
+  "credit_active",
+  "repaid",
+  "inactive",
+]);
+
+export const referralStatusEnum = pgEnum("referral_status", [
+  "created",
+  "clicked",
+  "signed_up",
+  "activated",
+  "qualified",
+  "rewarded",
+  "rejected",
+  "expired",
+]);
+
+export const crmTaskStatusEnum = pgEnum("crm_task_status", [
+  "open",
+  "in_progress",
+  "waiting",
+  "completed",
+  "cancelled",
+]);
+
+export const crmTaskPriorityEnum = pgEnum("crm_task_priority", [
+  "p0_urgent",
+  "p1_high",
+  "p2_normal",
+  "p3_low",
+]);
+
+export const experimentStatusEnum = pgEnum("experiment_status", [
+  "draft",
+  "running",
+  "paused",
+  "concluded",
+]);
+
+export const subscriptionStatusEnum = pgEnum("subscription_status", [
+  "trialing",
+  "active",
+  "past_due",
+  "cancelled",
+  "paused",
+]);
+
+/**
+ * Commercial subscription plans (§10, §32).
+ */
+export const subscriptionPlans = pgTable("subscription_plans", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  priceMonthlyMinor: integer("price_monthly_minor").notNull().default(0),
+  currency: text("currency").notNull().default("MAD"),
+  maxActiveCustomers: integer("max_active_customers").notNull().default(50),
+  maxStaffMembers: integer("max_staff_members").notNull().default(2),
+  /** Phase 13 plan limits (centralised in src/server/org/entitlements.ts). */
+  maxShops: integer("max_shops").notNull().default(1),
+  maxRegions: integer("max_regions").notNull().default(0),
+  features: jsonb("features").notNull().default([]),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/**
+ * Merchant commercial subscriptions.
+ */
+export const merchantSubscriptions = pgTable(
+  "merchant_subscriptions",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    planId: text("plan_id")
+      .notNull()
+      .references(() => subscriptionPlans.id),
+    status: subscriptionStatusEnum("status").notNull().default("trialing"),
+    trialStartsAt: timestamp("trial_starts_at", { withTimezone: true }),
+    trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
+    currentPeriodStartsAt: timestamp("current_period_starts_at", { withTimezone: true }),
+    currentPeriodEndsAt: timestamp("current_period_ends_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    paymentMethod: text("payment_method"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("merchant_subscriptions_merchant_idx").on(t.merchantId)],
+);
+
+/**
+ * Merchant CRM profiles & internal health metrics (§7, §8, §9, §10).
+ * Accessible exclusively to authorized customer success / support administrators.
+ */
+export const merchantCrmProfiles = pgTable(
+  "merchant_crm_profiles",
+  {
+    merchantId: uuid("merchant_id")
+      .primaryKey()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    lifecycleStatus: merchantLifecycleStatusEnum("lifecycle_status").notNull().default("registered"),
+    healthScore: integer("health_score").notNull().default(100), // Internal 0-100 score, NOT a credit score
+    churnRiskScore: integer("churn_risk_score").notNull().default(0), // 0-100
+    churnRiskReason: text("churn_risk_reason"),
+    segment: text("segment").notNull().default("new"), // new | activated | highly_active | low_activity | dormant | trial | paid | at_risk | churned | referred | multi_shop
+    assignedOwnerId: uuid("assigned_owner_id").references(() => users.id, { onDelete: "set null" }),
+    acquisitionSource: text("acquisition_source").notNull().default("organic"),
+    acquisitionCampaign: text("acquisition_campaign"),
+    acquisitionMedium: text("acquisition_medium"),
+    referrerMerchantId: uuid("referrer_merchant_id").references(() => merchants.id, { onDelete: "set null" }),
+    region: text("region"),
+    city: text("city"),
+    notes: text("notes"),
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    churnedAt: timestamp("churned_at", { withTimezone: true }),
+    reactivatedAt: timestamp("reactivated_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("merchant_crm_lifecycle_idx").on(t.lifecycleStatus),
+    index("merchant_crm_segment_idx").on(t.segment),
+    index("merchant_crm_health_idx").on(t.healthScore),
+  ],
+);
+
+/**
+ * Customer success tasks (§40).
+ */
+export const crmTasks = pgTable(
+  "crm_tasks",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    assignedTo: uuid("assigned_to").references(() => users.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    priority: crmTaskPriorityEnum("priority").notNull().default("p2_normal"),
+    status: crmTaskStatusEnum("status").notNull().default("open"),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("crm_tasks_merchant_idx").on(t.merchantId),
+    index("crm_tasks_status_idx").on(t.status),
+  ],
+);
+
+/**
+ * Merchant referral codes & stats (§16, §17, §18).
+ */
+export const merchantReferralCodes = pgTable("merchant_referral_codes", {
+  id: id(),
+  merchantId: uuid("merchant_id")
+    .notNull()
+    .unique()
+    .references(() => merchants.id, { onDelete: "cascade" }),
+  code: text("code").notNull().unique(),
+  qrToken: text("qr_token").notNull().unique(),
+  totalReferralsCount: integer("total_referrals_count").notNull().default(0),
+  qualifiedReferralsCount: integer("qualified_referrals_count").notNull().default(0),
+  rewardedCount: integer("rewarded_count").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/**
+ * Individual merchant referral attributions (§16, §17, §18).
+ */
+export const merchantReferrals = pgTable(
+  "merchant_referrals",
+  {
+    id: id(),
+    referrerMerchantId: uuid("referrer_merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    referralCode: text("referral_code").notNull(),
+    referredMerchantId: uuid("referred_merchant_id").references(() => merchants.id, { onDelete: "set null" }),
+    referredPhone: text("referred_phone"),
+    channel: text("channel").notNull().default("link"), // whatsapp | sms | link | qr
+    status: referralStatusEnum("status").notNull().default("created"),
+    deviceFingerprint: text("device_fingerprint"),
+    ipSubnet: text("ip_subnet"),
+    rejectionReason: text("rejection_reason"),
+    qualifiedAt: timestamp("qualified_at", { withTimezone: true }),
+    rewardedAt: timestamp("rewarded_at", { withTimezone: true }),
+    rewardType: text("reward_type"),
+    rewardDetails: jsonb("reward_details").default({}),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("merchant_referrals_referrer_idx").on(t.referrerMerchantId),
+    index("merchant_referrals_referred_idx").on(t.referredMerchantId),
+    index("merchant_referrals_status_idx").on(t.status),
+  ],
+);
+
+/**
+ * Campaign attribution (§14, §15).
+ */
+export const campaignAttributions = pgTable(
+  "campaign_attributions",
+  {
+    id: id(),
+    campaignName: text("campaign_name").notNull(),
+    source: text("source").notNull(), // direct | referral | social_media | partner | event | campaign | qr_campaign | sales_team | organic
+    medium: text("medium"),
+    landingPage: text("landing_page"),
+    visitorSessionId: text("visitor_session_id"),
+    merchantId: uuid("merchant_id").references(() => merchants.id, { onDelete: "set null" }),
+    convertedAt: timestamp("converted_at", { withTimezone: true }),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("campaign_attributions_campaign_idx").on(t.campaignName),
+    index("campaign_attributions_merchant_idx").on(t.merchantId),
+  ],
+);
+
+/**
+ * Marketing consent (§37) - Separate from mandatory service notifications.
+ */
+export const marketingConsents = pgTable(
+  "marketing_consents",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull(), // sms | whatsapp | email | push
+    consentType: text("consent_type").notNull(), // marketing_announcements | product_tips | promotional_offers
+    isOptedIn: boolean("is_opted_in").notNull().default(false),
+    optedInAt: timestamp("opted_in_at", { withTimezone: true }),
+    optedOutAt: timestamp("opted_out_at", { withTimezone: true }),
+    source: text("source").notNull().default("user_settings"),
+    ipAddress: text("ip_address"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("marketing_consents_user_channel_type_uq").on(t.userId, t.channel, t.consentType),
+  ],
+);
+
+/**
+ * In-app announcements (§28).
+ */
+export const inAppAnnouncements = pgTable(
+  "in_app_announcements",
+  {
+    id: id(),
+    title: text("title").notNull(),
+    message: text("message").notNull(),
+    locale: text("locale").notNull().default("all"), // all | ar | fr | en
+    targetAudience: jsonb("target_audience").notNull().default({}),
+    severity: text("severity").notNull().default("info"), // info | tip | feature | warning
+    ctaText: text("cta_text"),
+    ctaUrl: text("cta_url"),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("in_app_announcements_active_idx").on(t.isActive, t.startsAt, t.endsAt),
+  ],
+);
+
+export const announcementReads = pgTable(
+  "announcement_reads",
+  {
+    id: id(),
+    announcementId: uuid("announcement_id")
+      .notNull()
+      .references(() => inAppAnnouncements.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("announcement_reads_uq").on(t.announcementId, t.userId),
+  ],
+);
+
+/**
+ * Product experiments & A/B testing (§30, §31).
+ * Invariant: Never alters financial calculations, ledger rules, or tenant isolation.
+ */
+export const productExperiments = pgTable("product_experiments", {
+  id: id(),
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description"),
+  variants: jsonb("variants").notNull().default([
+    { key: "control", weight: 50 },
+    { key: "variant_b", weight: 50 },
+  ]),
+  targetAudience: jsonb("target_audience").notNull().default({}),
+  status: experimentStatusEnum("status").notNull().default("draft"),
+  winnerVariant: text("winner_variant"),
+  startsAt: timestamp("starts_at", { withTimezone: true }),
+  endsAt: timestamp("ends_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+export const experimentAllocations = pgTable(
+  "experiment_allocations",
+  {
+    id: id(),
+    experimentKey: text("experiment_key").notNull(),
+    entityType: text("entity_type").notNull(), // merchant | shop | user
+    entityId: text("entity_id").notNull(),
+    assignedVariant: text("assigned_variant").notNull(),
+    allocatedAt: timestamp("allocated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("experiment_allocations_uq").on(t.experimentKey, t.entityType, t.entityId),
+  ],
+);
+
+
+// ---------------------------------------------------------------- Phase 12 intelligence
+
+/** Anomaly review records (Phase 12 §12–§15, §55–§56). Observational only:
+ * creating or reviewing one never changes money, accounts or access. */
+export const intelligenceAnomalies = pgTable(
+  "intelligence_anomalies",
+  {
+    id: id(),
+    category: text("category").notNull(), // transaction | security | operations | payments | reconciliation
+    rule: text("rule").notNull(),
+    severity: text("severity").notNull().$type<"informational" | "low" | "medium" | "high" | "critical">(),
+    status: text("status").notNull().default("open").$type<"open" | "confirmed" | "dismissed" | "false_positive" | "escalated" | "resolved">(),
+    shopId: uuid("shop_id").references(() => shops.id),
+    subjectType: text("subject_type"),
+    subjectId: text("subject_id"),
+    dedupeKey: text("dedupe_key").notNull(),
+    what: text("what").notNull(),
+    why: text("why").notNull(),
+    evidence: jsonb("evidence").notNull().default({}),
+    nextStep: text("next_step").notNull(),
+    detectorVersion: text("detector_version").notNull(),
+    reviewedBy: uuid("reviewed_by"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewNote: text("review_note"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("intelligence_anomalies_dedupe_uq").on(t.dedupeKey),
+    index("intelligence_anomalies_status_idx").on(t.status, t.severity, t.createdAt),
+    index("intelligence_anomalies_shop_idx").on(t.shopId),
+  ],
+);
+
+/** Per-shop reminder policy (Phase 12 §9). Bounds are also enforced by a DB check. */
+export const reminderPolicies = pgTable("reminder_policies", {
+  shopId: uuid("shop_id").primaryKey().references(() => shops.id),
+  automationEnabled: boolean("automation_enabled").notNull().default(false),
+  cooldownHours: integer("cooldown_hours").notNull().default(72),
+  maxPer30Days: integer("max_per_30_days").notNull().default(3),
+  quietStartHour: integer("quiet_start_hour").notNull().default(21),
+  quietEndHour: integer("quiet_end_hour").notNull().default(9),
+  minDaysSinceLastPayment: integer("min_days_since_last_payment").notNull().default(7),
+  updatedBy: uuid("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** AI usage + audit (Phase 12 §36, §41). Never stores prompt or answer text. */
+export const aiUsageEvents = pgTable(
+  "ai_usage_events",
+  {
+    id: id(),
+    shopId: uuid("shop_id"),
+    userId: uuid("user_id"),
+    feature: text("feature").notNull(),
+    intent: text("intent"),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    status: text("status").notNull(),
+    policyDecision: text("policy_decision").notNull(),
+    toolsRequested: jsonb("tools_requested").notNull().default([]),
+    toolsExecuted: jsonb("tools_executed").notNull().default([]),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    latencyMs: integer("latency_ms").notNull().default(0),
+    costMicros: integer("cost_micros").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("ai_usage_shop_created_idx").on(t.shopId, t.createdAt), index("ai_usage_created_idx").on(t.createdAt)],
+);
+
+// ---------------------------------------------------------------- organizations (Phase 13)
+
+/**
+ * Organization-level roles. The organization is the existing `merchants`
+ * row. Scope: the whole organization, or one region (regional_manager).
+ * These roles see aggregates and administer shops and staff; they do not
+ * operate a shop's carnet unless they also have a staff membership there.
+ */
+export const orgRoleEnum = pgEnum("org_role", ["org_owner", "org_admin", "regional_manager", "org_finance"]);
+
+export const organizationMembers = pgTable(
+  "organization_members",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    role: orgRoleEnum("role").notNull(),
+    /** Required for regional_manager, null otherwise (CHECK + composite FK in migration 0013). */
+    regionId: uuid("region_id"),
+    status: recordStatusEnum("status").notNull().default("active"),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("org_members_merchant_user_uq").on(t.merchantId, t.userId), index("org_members_user_idx").on(t.userId, t.status)],
+);
+
+/** Invitations (Phase 13 §15). The role and scope are fixed by the inviter; the token is stored hashed. */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    /** shop_staff → shopId + shop role; org_member → org role (+ regionId for regional_manager). */
+    kind: text("kind").notNull().$type<"shop_staff" | "org_member">(),
+    role: text("role").notNull(),
+    shopId: uuid("shop_id").references(() => shops.id),
+    regionId: uuid("region_id").references(() => regions.id),
+    phone: text("phone").notNull(),
+    displayName: text("display_name").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    status: text("status").notNull().default("pending").$type<"pending" | "accepted" | "revoked" | "expired">(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    invitedBy: uuid("invited_by").notNull().references(() => users.id),
+    acceptedBy: uuid("accepted_by").references(() => users.id),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("invitations_merchant_status_idx").on(t.merchantId, t.status)],
 );

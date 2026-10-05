@@ -6,6 +6,7 @@ import { caseDetail, CASE_PRIORITIES } from "@/server/admin/support";
 import { getSetting } from "@/server/admin/settings";
 import { AppError } from "@/server/errors";
 import { pageTitle } from "@/server/page";
+import { supportCaseIntelligence } from "@/server/intelligence/operations";
 import type { TKey } from "@/i18n/translate";
 import { AdminForbidden } from "@/features/admin/Forbidden";
 import { AdminAction } from "@/features/admin/AdminAction";
@@ -27,6 +28,8 @@ export default async function CasePage({ params }: { params: Promise<{ id: strin
     throw e;
   });
   const tz = await getSetting(db, "reporting_timezone");
+  // Phase 12 §19–§20: suggestions only; an error here never hides the case.
+  const intel = await supportCaseIntelligence(db, actor, id).catch(() => null);
   const c = d.case;
   const manage = can!("support.manage") && c.status !== "closed";
   const link = (href: string | null, text: string) => (href ? <Link href={href}><Ref>{text}</Ref></Link> : "—");
@@ -86,6 +89,40 @@ export default async function CasePage({ params }: { params: Promise<{ id: strin
           ]}
         />
       </div>
+      {intel ? (
+        <Section title={t("adminIntel.caseTitle")} id="ci">
+          <p className="cap">{t("adminIntel.caseNote")}</p>
+          <Dl
+            items={[
+              [t("adminIntel.summary"), intel.summary],
+              [t("adminIntel.suggestedCategory"), intel.suggestedCategory ? t(`admin.cat_${intel.suggestedCategory}` as TKey) : t("adminIntel.none")],
+              [t("adminIntel.suggestedPriority"), intel.suggestedPriority ? t(`admin.pr_${intel.suggestedPriority}` as TKey) : t("adminIntel.none")],
+              [t("adminIntel.relatedRecords"), intel.relevant.length ? intel.relevant.map((r) => `${r.type}: ${r.id} ${JSON.stringify(r.facts)}`).join(" · ") : t("adminIntel.none")],
+              [
+                t("adminIntel.duplicates"),
+                intel.duplicates.length
+                  ? intel.duplicates.map((x) => (
+                      <Link key={x.id} href={`/admin/support/${x.id}`} style={{ marginInlineEnd: 8 }}>
+                        <Ref>{x.reference}</Ref>
+                      </Link>
+                    ))
+                  : t("adminIntel.none"),
+              ],
+              [
+                t("adminIntel.relatedIncidents"),
+                intel.relatedIncidents.length
+                  ? intel.relatedIncidents.map((x) => (
+                      <Link key={x.id} href={`/admin/incidents/${x.id}`} style={{ marginInlineEnd: 8 }}>
+                        <Ref>{x.reference}</Ref>
+                      </Link>
+                    ))
+                  : t("adminIntel.none"),
+              ],
+              [t("adminIntel.nextStep"), intel.nextStep],
+            ]}
+          />
+        </Section>
+      ) : null}
       <Section title={t("admin.timeline")} id="tl">
         <ol className="adm-timeline">
           {d.timeline.map((e) => (

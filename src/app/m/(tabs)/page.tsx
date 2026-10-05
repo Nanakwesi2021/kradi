@@ -9,6 +9,11 @@ import { getDb } from "@/server/db/client";
 import { getMerchantDashboard } from "@/server/domain/dashboard";
 import { getLocale, getT, requireMerchant, pageTitle } from "@/server/page";
 import { formatDay } from "@/lib/dates";
+import { InsightsPanel } from "@/features/intelligence/InsightsPanel";
+import { dailySummary, merchantInsights } from "@/server/intelligence/insights";
+import { isEnabled } from "@/server/admin/flags";
+import { ShopSwitcher } from "@/features/org/ShopSwitcher";
+import { myShops } from "@/server/org/shops";
 
 export const generateMetadata = pageTitle("titles.home");
 
@@ -17,6 +22,11 @@ export default async function Home() {
   const ctx = await requireMerchant();
   const [t, locale, db] = [await getT(), await getLocale(), await getDb()];
   const d = await getMerchantDashboard(db, ctx);
+  // Phase 12: insights are an enhancement; if they fail, the home page still renders.
+  const [insights, assistant] = await Promise.all([merchantInsights(db, ctx).catch(() => null), isEnabled(db, "merchant_assistant", ctx.shop.id).catch(() => false)]);
+  const summary = insights ? await dailySummary(db, ctx).catch(() => null) : null;
+  // Phase 13: the switcher appears only for people working in several shops.
+  const shops = await myShops(db, ctx);
   const isEmpty = d.showTotals && d.customerCount === 0;
 
   return (
@@ -25,10 +35,15 @@ export default async function Home() {
         <div className="grow">
           <div className="cap">{t("home.hello", { name: ctx.staffName })}</div>
           <h1 className="title" style={{ padding: 0 }}>
-            {ctx.shop.name}
+            {shops.length > 1 ? <ShopSwitcher shops={shops.map((s) => ({ shopId: s.shopId, name: s.name, role: s.role }))} currentId={ctx.shop.id} /> : ctx.shop.name}
           </h1>
         </div>
         <SyncIndicator />
+        {assistant ? (
+          <Link className="ib" href="/m/assistant" aria-label={t("assistant.title")}>
+            <Icon name="help" size={24} />
+          </Link>
+        ) : null}
         <Link className="ib" href="/m/notifications" aria-label={t("home.notifications")}>
           <Icon name="bell" size={24} />
         </Link>
@@ -76,7 +91,7 @@ export default async function Home() {
             ))}
           </div>
 
-          {d.pending.disputes || d.pending.failedMessages ? (
+          {!insights && (d.pending.disputes || d.pending.failedMessages) ? (
             <Link href="/m/notifications" className="banner bg-warn rounded" style={{ textDecoration: "none" }}>
               <Icon name="flag" size={20} />
               <span className="grow">
@@ -105,6 +120,8 @@ export default async function Home() {
               {t("home.payment")}
             </LinkButton>
           </div>
+
+          {insights ? <InsightsPanel summary={summary} insights={insights.items} /> : null}
 
           <div className="between">
             <h2 className="sec">{t("home.attention")}</h2>

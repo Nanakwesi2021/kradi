@@ -1,0 +1,50 @@
+{
+  "measuredAt": "2026-10-05T16:26:35.747Z",
+  "engine": "PGlite (in-process)",
+  "dataset": {
+    "customers": 1000,
+    "ledgerRows": 10000
+  },
+  "insights": {
+    "medianMs": 49.3,
+    "maxMs": 50.2
+  },
+  "dailySummary": {
+    "medianMs": 32.6,
+    "maxMs": 36.8
+  },
+  "assistantCollectedToday": {
+    "medianMs": 109.9,
+    "maxMs": 137.2
+  },
+  "assistantOutstanding": {
+    "medianMs": 17.2,
+    "maxMs": 18.8
+  },
+  "assistantProposal": {
+    "medianMs": 8.4,
+    "maxMs": 10.6
+  },
+  "anomalyDetectionRun": {
+    "medianMs": 33,
+    "maxMs": 38
+  },
+  "churnAllShops": {
+    "medianMs": 24.6,
+    "maxMs": 25.7
+  },
+  "automatedRemindersRun": {
+    "medianMs": 423.8,
+    "maxMs": 423.8
+  },
+  "paymentBefore": {
+    "medianMs": 20.6,
+    "maxMs": 26.5
+  },
+  "paymentWithAiActive": {
+    "medianMs": 18.7,
+    "maxMs": 25
+  },
+  "aiCostPerRequestMicros": 0,
+  "note": "No model provider configured: every assistant answer used the deterministic path (cost 0). Model latency/cost NOT MEASURED."
+}

@@ -21,6 +21,8 @@ export interface Actor {
   /** When this session was opened and last re-proved (admin session rules, Phase 7 §54). */
   sessionCreatedAt?: Date;
   reauthenticatedAt?: Date | null;
+  /** Phase 13: shop chosen with the shop switcher, stored on the server-side session. Never trusted alone. */
+  activeShopId?: string | null;
 }
 
 export interface ShopSettings {
@@ -36,6 +38,8 @@ export interface ShopSettings {
   maxTransactionMinor: number;
   /** restricted: merchant under restriction (Phase 7 §12): reads and payments only. */
   status: "active" | "suspended" | "closed" | "restricted";
+  /** Phase 13: optional region of the shop's organization. */
+  regionId?: string | null;
 }
 
 /** An actor acting inside one shop, with a verified staff role there. */
@@ -47,8 +51,9 @@ export interface MerchantContext extends Actor {
 
 /**
  * Resolves the shop the actor works in. The shop id is never taken from the
- * client: it comes from the actor's own active staff membership.
- * MVP: one active shop per user (multi-shop switcher is P2).
+ * request: it comes from the actor's own active staff memberships. With
+ * several memberships (Phase 13 multi-shop), the session's active shop is
+ * used **only if** it is still one of them; otherwise the oldest membership.
  */
 export async function loadMerchantContext(db: Executor, actor: Actor): Promise<MerchantContext | null> {
   const rows = await db
@@ -58,7 +63,9 @@ export async function loadMerchantContext(db: Executor, actor: Actor): Promise<M
     .innerJoin(merchants, eq(merchants.id, shops.merchantId))
     .where(and(eq(staffMembers.userId, actor.userId), eq(staffMembers.status, "active")))
     .orderBy(staffMembers.createdAt)
-    .limit(1);
+    .limit(50);
+  const preferred = actor.activeShopId ? rows.find((r) => r.shop.id === actor.activeShopId) : undefined;
+  rows.unshift(...(preferred ? [preferred] : []));
   const row = rows[0];
   if (!row) return null;
   // Merchant lifecycle wins over the shop's own status (Phase 7 §12–13).
@@ -81,6 +88,7 @@ export async function loadMerchantContext(db: Executor, actor: Actor): Promise<M
       notifyCustomers: row.shop.notifyCustomers,
       maxTransactionMinor: row.shop.maxTransactionMinor,
       status: shopStatus,
+      regionId: row.shop.regionId,
     },
   };
 }

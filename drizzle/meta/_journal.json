@@ -71,6 +71,34 @@
       "when": 1791195912494,
       "tag": "0009_phase7_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1791206500000,
+      "tag": "0010_phase9_pilot",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1791220000000,
+      "tag": "0011_phase11_growth",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1791230000000,
+      "tag": "0012_phase12_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1791240000000,
+      "tag": "0013_phase13_organizations",
+      "breakpoints": true
     }
   ]
 }

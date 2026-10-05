@@ -10,7 +10,7 @@
  * VERSION_MISMATCH before any operation is applied; its queue stays on the
  * device until it is updated. Nothing is converted on the fly.
  */
-export const APP_VERSION = "0.7.0";
+export const APP_VERSION = "0.13.0";
 export const SYNC_PROTOCOL = 2;
 export const MIN_SYNC_PROTOCOL = 1;
 export const LOCAL_SCHEMA_VERSION = 2;

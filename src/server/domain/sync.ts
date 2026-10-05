@@ -7,7 +7,8 @@ import type { schemas } from "@/lib/validation";
 import type { ErrorCode } from "@/lib/errors";
 import { MIN_SYNC_PROTOCOL, SYNC_PROTOCOL, type SyncKind } from "@/lib/sync-protocol";
 import type { Db } from "../db/client";
-import { syncDevices, syncOperations as syncOps } from "../db/schema";
+import { staffMembers, syncDevices, syncOperations as syncOps } from "../db/schema";
+import { writeAudit } from "./audit";
 import { AppError } from "../errors";
 import { log } from "../log";
 import type { MerchantContext } from "../auth/context";
@@ -152,7 +153,8 @@ async function recordOperation(
  * it holds as refused or failed — e.g. one an operator retried after the
  * merchant was reactivated. Only this shop's operations, only their result.
  */
-export async function syncStatus(db: Db, ctx: MerchantContext, operationIds: string[]) {
+export async function syncStatus(db: Db, ctx: MerchantContext, operationIds: string[], shopId?: string) {
+  await requireSyncShop(db, ctx, { shopId });
   if (!operationIds.length) return { items: [] };
   const rows = await db
     .select({ operationId: syncOps.operationId, status: syncOps.status, errorCode: syncOps.errorCode, result: syncOps.result })
@@ -191,8 +193,32 @@ async function touchDevice(db: Db, ctx: MerchantContext, req: SyncRequest) {
  * is returned per operation and never dropped: the device keeps it for the
  * merchant (§21). The same id with another payload is refused (§14).
  */
+/**
+ * Shop context of a sync request (Phase 13 §35–§38). Operations are applied
+ * only in the shop they were recorded in: the device names it (`shopId`, the
+ * owner of its queue) and it must be the session's current shop. A person
+ * with several shops must send it; a single-shop person may omit it (older
+ * app versions). A revoked device is refused before anything is applied.
+ * In every case the operations stay queued on the device.
+ */
+export async function requireSyncShop(db: Db, ctx: MerchantContext, req: { shopId?: string; deviceId?: string }) {
+  if (req.shopId && req.shopId !== ctx.shop.id) {
+    await writeAudit(db, { shopId: ctx.shop.id, actorUserId: ctx.userId, action: "sync.shop_mismatch", entityType: "sync_device", entityId: req.deviceId ?? null, requestId: ctx.requestId, metadata: { declaredShopId: req.shopId } });
+    throw new AppError("FORBIDDEN", { reason: "shop_context" });
+  }
+  if (!req.shopId) {
+    const [m] = await db.select({ n: sql<number>`count(*)::int` }).from(staffMembers).where(and(eq(staffMembers.userId, ctx.userId), eq(staffMembers.status, "active")));
+    if ((m?.n ?? 0) > 1) throw new AppError("FORBIDDEN", { reason: "shop_context" });
+  }
+  if (req.deviceId) {
+    const [d] = await db.select({ status: syncDevices.status }).from(syncDevices).where(and(eq(syncDevices.deviceId, req.deviceId), eq(syncDevices.userId, ctx.userId), eq(syncDevices.shopId, ctx.shop.id)));
+    if (d?.status === "revoked") throw new AppError("FORBIDDEN", { reason: "device_revoked" });
+  }
+}
+
 export async function syncOperations(db: Db, ctx: MerchantContext, req: SyncRequest) {
   const protocol = req.protocol ?? 1;
+  await requireSyncShop(db, ctx, req);
   await touchDevice(db, ctx, req); // also for a refused version: operations must see outdated devices
   if (protocol < MIN_SYNC_PROTOCOL || protocol > SYNC_PROTOCOL) {
     log.warn("sync.version_mismatch", { shopId: ctx.shop.id, protocol, appVersion: req.appVersion });

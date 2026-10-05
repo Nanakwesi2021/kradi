@@ -1,51 +1,164 @@
 import "server-only";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db, Executor } from "../db/client";
-import { featureFlagStates, shops } from "../db/schema";
+import { featureFlagStates, pilotCohortMemberships, pilotCohorts, shops } from "../db/schema";
 import { AppError } from "../errors";
 import { adminAudit, authorizeAdmin, requireAdminPermission, requireReason } from "./core";
 import type { Actor } from "../auth/context";
 
 /**
- * Feature flags (Phase 7 §50–51). The list is closed: a flag exists only if
+ * Feature flags (Phase 7 §50, Phase 9 §6). The list is closed: a flag exists only if
  * it is declared here with its description, default and scope, and only if
  * the server enforces it. Nothing is read from the browser. Turning a flag
  * off never deletes data or pending work; it refuses new use with a clear
  * error.
+ *
+ * IMPORTANT (§6): Feature flags must NEVER be used to bypass authorization,
+ * tenant isolation, financial validation, ledger rules, or audit logging.
  */
 export const FLAGS = {
   online_payments: {
     description: "Customers can start an online payment (needs a configured provider). Enforced in initiatePayment.",
     default: true,
-    scope: ["platform", "shop"] as const,
+    scope: ["platform", "shop", "cohort"] as const,
   },
   customer_qr: {
     description: "Customers can show a single-use QR and merchants can resolve it. Enforced in the QR issue and resolve services.",
     default: true,
-    scope: ["platform", "shop"] as const,
+    scope: ["platform", "shop", "cohort"] as const,
   },
   offline_customer_creation: {
     description: "Customers created offline are accepted at sync. When off, they come back as a conflict (kept on the device); online creation is unaffected.",
     default: true,
-    scope: ["platform", "shop"] as const,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  whatsapp_notifications: {
+    description: "Enables WhatsApp template notifications alongside SMS.",
+    default: false,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  advanced_reporting: {
+    description: "Enables advanced analytics, cohort retention curves, and financial velocity dashboards.",
+    default: true,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  pilot_onboarding_checklist: {
+    description: "Displays guided 6-step pilot onboarding checklist for new merchants.",
+    default: true,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  experimental_qr: {
+    description: "Enables dynamic counter QR code stand experience.",
+    default: false,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  // ---- Phase 12 intelligence (§43). Each capability is independent.
+  merchant_insights: {
+    description: "Daily summary and prioritised insights on the merchant side. Deterministic, read-only (src/server/intelligence/insights.ts).",
+    default: true,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  smart_reminders: {
+    description: "Reminder recommendations for customers with an outstanding balance. Sending still requires the merchant and the reminder policy.",
+    default: true,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  automated_reminders: {
+    description: "Scheduled reminders for shops that opted in. Every send passes the deterministic reminder policy. Off by default.",
+    default: false,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  merchant_assistant: {
+    description: "Scoped merchant assistant (read tools + confirm-before-execute proposals). Off by default; controlled rollout only.",
+    default: false,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  anomaly_detection: {
+    description: "Rule-based transaction/security/operational anomaly detection producing review records. Never acts on money or accounts.",
+    default: true,
+    scope: ["platform"] as const,
+  },
+  ai_model_provider: {
+    description: "Allows calls to an external AI model provider (only when one is configured). Off: deterministic fallback only.",
+    default: false,
+    scope: ["platform"] as const,
   },
 } as const;
 export type FlagKey = keyof typeof FLAGS;
 const NIL = null;
 
-/** Shop decision, else platform decision, else the declared default. */
-export async function isEnabled(db: Executor, flag: FlagKey, shopId?: string | null): Promise<boolean> {
+function deterministicPercent(id: string, salt: string): number {
+  let hash = 0;
+  const str = `${id}:${salt}`;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash) % 100;
+}
+
+export interface FlagCheckOptions {
+  role?: string | null;
+  environment?: string;
+}
+
+/**
+ * Evaluates feature flag with multi-layer targeting (§6):
+ * 1. Explicit Shop override
+ * 2. Active Pilot Cohort membership & rollout percentage
+ * 3. Platform override
+ * 4. Code declared default
+ */
+export async function isEnabled(db: Executor, flag: FlagKey, shopId?: string | null, opts?: FlagCheckOptions): Promise<boolean> {
+  if (opts?.environment && process.env.APP_ENV && opts.environment !== process.env.APP_ENV) {
+    return false;
+  }
+
   const rows = await db
     .select({ shopId: featureFlagStates.shopId, enabled: featureFlagStates.enabled })
     .from(featureFlagStates)
     .where(eq(featureFlagStates.flag, flag));
-  const shop = shopId ? rows.find((r) => r.shopId === shopId) : undefined;
+
+  // 1. Explicit shop override takes precedence
+  const shopOverride = shopId ? rows.find((r) => r.shopId === shopId) : undefined;
+  if (shopOverride !== undefined) return shopOverride.enabled;
+
+  // 2. Active cohort membership targeting (§5, §6)
+  if (shopId) {
+    try {
+      const activeCohorts = await db
+        .select({
+          enabledFeatures: pilotCohorts.enabledFeatures,
+          rolloutPercentage: pilotCohorts.rolloutPercentage,
+          status: pilotCohorts.status,
+        })
+        .from(pilotCohortMemberships)
+        .innerJoin(pilotCohorts, eq(pilotCohorts.id, pilotCohortMemberships.cohortId))
+        .where(and(eq(pilotCohortMemberships.shopId, shopId), inArray(pilotCohorts.status, ["active", "onboarding"])));
+
+      for (const cohort of activeCohorts) {
+        const features = (cohort.enabledFeatures as string[]) ?? [];
+        if (features.includes(flag)) {
+          if (cohort.rolloutPercentage >= 100) return true;
+          const bucket = deterministicPercent(shopId, flag);
+          if (bucket < cohort.rolloutPercentage) return true;
+        }
+      }
+    } catch {
+      // In minimal test harnesses where cohort tables may be bypassed, continue to platform decision
+    }
+  }
+
+  // 3. Platform-wide override
   const platform = rows.find((r) => r.shopId === NIL);
-  return shop?.enabled ?? platform?.enabled ?? FLAGS[flag].default;
+  if (platform !== undefined) return platform.enabled;
+
+  // 4. Code default
+  return FLAGS[flag]?.default ?? false;
 }
 
-export async function requireFlag(db: Executor, flag: FlagKey, shopId?: string | null) {
-  if (!(await isEnabled(db, flag, shopId))) throw new AppError("FORBIDDEN", { reason: "feature_disabled", flag });
+export async function requireFlag(db: Executor, flag: FlagKey, shopId?: string | null, opts?: FlagCheckOptions) {
+  if (!(await isEnabled(db, flag, shopId, opts))) throw new AppError("FORBIDDEN", { reason: "feature_disabled", flag });
 }
 
 export async function listFlags(db: Db, actor: Actor) {

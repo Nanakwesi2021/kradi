@@ -174,3 +174,102 @@ Administrative impersonation ("log in as merchant" or "view as customer") is int
 
 Automated database snapshots, continuous WAL archiving, point-in-time recovery (PITR), and cross-region disaster recovery runbooks are NOT CONFIGURED in the local/development environment. The data model and trigger architecture support full replication and point-in-time audit replay, but physical infrastructure backup automation must be configured upon deployment to managed cloud PostgreSQL.
 
+## ADR-041 Database Trigger Immutability on Financial Records (Phase 8)
+
+While application-level domain logic prohibits mutation of ledger entries, database-level triggers (`prevent_ledger_mutation` and `prevent_audit_mutation`) were implemented to enforce defense-in-depth immutability. Any attempt by any role—including direct database connections or administrative tooling—to execute `UPDATE`, `DELETE`, or `TRUNCATE` against `ledger_transactions` or `audit_logs` is immediately aborted with an uncatchable database exception.
+
+## ADR-042 Recursive Log Redaction for Credentials and PII (Phase 8)
+
+Server-side logging (`src/server/log.ts`) automatically intercepts and sanitizes any metadata keys matching sensitive credential patterns (`password`, `otp`, `token`, `secret`, `authorization`, `cookie`, `card`, `cvv`, `api_key`). Nested JSON objects and arrays are traversed recursively. This prevents inadvertent credential leaking in container stdout logs or centralized APM collectors.
+
+## ADR-043 Dual-Mode Health Probes for Zero-Leakage Observability (Phase 8)
+
+The application exposes a single standardized health endpoint (`/api/health`) designed for container orchestrators (Kubernetes / Docker Compose) and uptime monitors:
+- Default `GET /api/health`: Provides a sub-millisecond liveness probe returning HTTP 200 without connecting to external storage or exposing metadata.
+- `GET /api/health?ready=1`: Provides a readiness probe verifying database connectivity via `SELECT 1`. If the database fails, it returns HTTP 503 without revealing database error messages, connection strings, or host topologies.
+
+## ADR-044 Pilot Cohort Management & Progressive Flag Rollouts (Phase 9)
+
+To ensure a controlled, risk-bounded field deployment with Moroccan neighbourhood merchants, the platform introduces governed pilot cohorts (`pilot_cohorts`, `pilot_cohort_memberships`). Feature flags (`src/server/admin/flags.ts`) evaluate dynamically against environment, cohort ID, shop ID, role, and deterministic percentage hash (DJB2) without application redeployments. Crucially, cohort targeting cannot bypass authorization or tenant isolation boundaries: merchants access strictly their own shop records regardless of cohort status.
+
+## ADR-045 Privacy-Conscious Telemetry & Strict Ledger Authority (Phase 9)
+
+Product analytics (`analytics_events`) strictly capture user friction, funnel conversion, and system health without compromising privacy. All financial payloads (transaction amounts, account balances) and authentication secrets (passwords, OTPs, auth tokens) are unconditionally stripped before logging. Authoritative financial reporting is strictly forbidden from reading telemetry tables; all core financial metrics are derived directly from PostgreSQL double-entry tables (`ledger_transactions` and `customer_accounts`).
+
+## ADR-046 In-App Feedback & Zero-Leakage Diagnostic Metadata Capture (Phase 9)
+
+Merchants can submit support requests and pilot feedback directly through `/api/m/feedback`. The client automatically captures environmental context (app version, OS version, device model, network connectivity state, and last sync timestamp) to expedite troubleshooting of field issues (such as intermittent 3G coverage or low-end device constraints). Sensitive credentials, customer CIN numbers, and unredacted customer phone numbers are strictly prohibited from diagnostic bundles.
+
+## ADR-047 Read-Only Automated Data Quality Audits (Phase 9)
+
+The platform provides an automated data quality engine (`src/server/reporting/data-quality.ts` accessible via `/api/admin/analytics/data-quality`) that verifies 6 critical system invariants: balance non-negativity, ledger-to-account sum equality, currency correctness (MAD only), duplicate sync queue operations, unresolved pending payments, and orphaned customer accounts. The engine is strictly observational and read-only; under no circumstance does it automatically mutate or repair records. Any discrepancy triggers an incident alert under the Cardinal Financial Incident Rule (§21).
+
+## ADR-048 Deterministic Merchant Lifecycle & Non-Credit Internal Health Score (Phase 11)
+
+Merchant lifecycle progression (`LEAD` -> `INVITED` -> `REGISTERED` -> `ONBOARDING` -> `ACTIVATED` -> `ACTIVE` -> `AT_RISK` -> `DORMANT` -> `CHURNED` -> `REACTIVATED`) is evaluated deterministically on the server via `evaluateMerchantLifecycle` based on verifiable ledger, customer, shop, and sync milestones. Frontends are strictly prohibited from mutating lifecycle states. The internal Merchant Health Score (0-100) is strictly an operational diagnostic tool for internal customer success and retention workflows. Under no circumstances is the health score exposed publicly or used as a credit rating or borrowing limit for merchants or customers.
+
+## ADR-049 Strict Ledger Decoupling & Growth Invariant Rule (Phase 11)
+
+Growth engine components (CRM, referral attribution, promotional rewards, campaign tracking, marketing communications, business intelligence dashboards) are strictly decoupled from core double-entry accounting. Growth actions can never mutate `ledger_transactions`, `customer_accounts`, or credit limits. Failures in telemetry ingestion, CRM note creation, or announcement delivery must never block or roll back a merchant's offline sync or credit posting transactions.
+
+## ADR-050 Multi-Signal Anti-Fraud Referral Engine & Activation Milestone Qualification (Phase 11)
+
+Merchant referrals require genuine operational proof. Referral qualification cannot occur merely on account registration or link clicks; it strictly requires full satisfaction of the 6-milestone merchant activation check (`checkMerchantActivation`). Anti-fraud defenses prevent self-referrals, cross-shop collusion loops, and duplicate attribution. All referral rewards are auditable promotional or subscription concessions, never direct cash ledger adjustments.
+
+## ADR-051 Explicit Marketing Consent Separation & Privacy Minimization (Phase 11)
+
+Customer and merchant communication channels strictly distinguish transactional service notifications (credit confirmations, repayment receipts, security alerts) from promotional/marketing campaigns. Service notifications require no marketing opt-in, while promotional communications strictly require explicit opt-in (`marketing_consents`). Opt-outs are immediately respected without affecting critical operational notifications. UTM and campaign attribution tracking never ingests or logs customer financial data, customer CINs, or raw phone numbers.
+
+## ADR-052 Safe Deterministic Experimentation with Invariant Guardrails (Phase 11)
+
+In-app product experimentation uses deterministic user-ID DJB2 hashing to assign merchants and users to test variants without cross-request state leakage or tracking overhead. Invariant guardrails strictly prohibit experiments from altering transaction amounts, currency representations, balance calculation routines, cryptographic signatures, or authentication security controls.
+
+
+
+## ADR-053 Deterministic intelligence first; models only classify (Phase 12)
+
+Insights, anomalies, churn, clusters, forecasts and reminder decisions are SQL rules with written thresholds and versions. A language model may only classify an unrecognised question into a closed set of read intents, through a provider adapter, behind a flag, a budget and schema validation. Reason: every figure must be reproducible from the ledger; a model cannot be the source of a number or an action, and there is no labelled data yet to evaluate one.
+
+## ADR-054 Assistant actions are proposals executed by existing endpoints (Phase 12)
+
+The assistant has no write tool. "Record a payment" yields a proposal with a fresh idempotency key; the merchant confirms in the UI, which calls the existing payment endpoint (validation, ledger, idempotency, audit). Proposals are audited as `ai.action_proposed`.
+
+## ADR-055 One reminder policy for manual and automated reminders (Phase 12)
+
+Cooldown, 30-day maximum, quiet hours, opt-out and shop rule apply to every reminder, including the merchant's manual button, so tapping repeatedly cannot send unlimited messages. Automation is opt-in per shop and flag-controlled, queues through the existing outbox, and is bounded per run.
+
+## ADR-056 Anomalies are review records, never actions (Phase 12)
+
+Detectors store what / why / evidence / next step. Review outcomes (confirmed, dismissed, false positive, escalated, resolved) change only the record. Thresholds change only by code review; feedback never retrains anything.
+
+## ADR-057 No statistical churn model, no credit score (Phase 12)
+
+Churn risk is a count of explainable rule signals (LOW / MEDIUM / HIGH with reasons). No customer-level score of any kind exists. A statistical churn model needs labelled outcomes and an evaluation (docs/AI_EVALUATION.md) before it can be considered.
+
+## ADR-058 AI usage metadata only (Phase 12)
+
+`ai_usage_events` stores intent, tools, decision, tokens, latency and estimated cost, never prompt or answer text; retention is a setting (default 90 days). Only a minimised question (no digits, phones, emails, references, tokens) may be sent to a provider.
+
+## ADR-059 The organization is the existing merchant (Phase 13)
+
+`merchants` already owned shops and was the tenant. Introducing a separate `organizations` table would have required re-parenting shops and duplicating status, billing and admin logic. Organization features hang off `merchants` (regions, organization_members, invitations); single-shop merchants are organizations of one shop and see no new UI.
+
+## ADR-060 Role × scope, and organization roles do not operate shops (Phase 13)
+
+Organization roles (owner, admin, regional manager, finance) are scoped to the organization or one region and see aggregates. Operating a shop and seeing its customers requires a staff membership in that shop. This keeps customer privacy per shop (§10) without a new permission layer inside the ledger code.
+
+## ADR-061 Active shop on the server-side session (Phase 13)
+
+The shop switcher stores the choice in `sessions.active_shop_id`, honoured only while the membership is active. No request carries a shop id that the server trusts.
+
+## ADR-062 Sync requests are bound to the queue's shop (Phase 13)
+
+Every sync request declares the shop its queue belongs to; any mismatch with the session's shop, a missing declaration for multi-shop users, or a revoked device refuses the whole request before anything is applied, and the device keeps the operations queued. No operation can be replayed into another shop.
+
+## ADR-063 Plan limits in one module, growth-only enforcement (Phase 13)
+
+`src/server/org/entitlements.ts` decides shops/regions/staff limits from the organization's subscription; no subscription = one shop (today's behaviour). Billing problems block new shops, regions and invitations, never operations or financial records.
+
+## ADR-064 No organization deletion; no import or opening balances yet (Phase 13)
+
+Organizations are archived by status. Customer/staff import and opening balances are not built: they need a dedicated, audited ledger mechanism (opening_balance entry, owner-only, reason, source, only on empty accounts) decided in its own ADR.

@@ -22,6 +22,7 @@ import { formatDay, formatWhen } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { formatPhoneDisplay } from "@/lib/phone";
 import { uuid } from "@/lib/validation";
+import { customerFacts } from "@/server/intelligence/insights";
 
 export const generateMetadata = pageTitle("titles.customer");
 
@@ -32,9 +33,10 @@ export default async function CustomerProfile({ params }: { params: Promise<{ id
   if (!id.success) notFound();
   const [t, locale, db] = [await getT(), await getLocale(), await getDb()];
   const a = await orNotFound(getAccount(db, ctx, id.data));
-  const [recent, messages] = await Promise.all([
+  const [recent, messages, facts] = await Promise.all([
     listAccountLedger(db, { shopId: ctx.shop.id, accountId: a.id }, { limit: 3 }),
     notificationsForAccount(db, ctx.shop.id, a.id, 3),
+    customerFacts(db, ctx, a.id).catch(() => null),
   ]);
   await track(db, "customer_viewed", ctx);
   const lastPayment = recent.items.find((x) => x.type === "payment");
@@ -132,6 +134,34 @@ export default async function CustomerProfile({ params }: { params: Promise<{ id
             {t("errors.ACCOUNT_INACTIVE")}
           </p>
         )}
+        {facts ? (
+          <section className="card pad stack-sm" aria-labelledby="facts-title" style={{ gap: 4 }}>
+            <h2 className="lbl" id="facts-title" style={{ margin: 0 }}>
+              {t("intel.factsTitle")}
+            </h2>
+            <ul className="t2" style={{ margin: 0, paddingInlineStart: 18 }}>
+              {facts.paymentOverdue ? <li className="c-credit">{t("intel.overdue")}</li> : null}
+              <li>
+                {facts.daysSinceLastPayment === null
+                  ? t("intel.noPayment")
+                  : facts.daysSinceLastPayment === 0
+                    ? t("intel.lastPaymentToday")
+                    : t("intel.lastPaymentDays", { days: facts.daysSinceLastPayment })}
+              </li>
+              <li>
+                {t("intel.last90", {
+                  payments: facts.last90Days.payments,
+                  paid: formatMoney(facts.last90Days.paidMinor, locale),
+                  credits: facts.last90Days.credits,
+                  credit: formatMoney(facts.last90Days.creditMinor, locale),
+                })}
+              </li>
+              {facts.reminder ? (
+                <li>{facts.reminder.allowed ? t("intel.reminderPossible") : t("intel.reminderNot", { reason: t(`intel.r_${facts.reminder.reasons[0]!}` as TKey) })}</li>
+              ) : null}
+            </ul>
+          </section>
+        ) : null}
         <ProfileActions
           accountId={a.id}
           name={a.name}

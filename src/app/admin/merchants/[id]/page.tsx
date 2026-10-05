@@ -6,6 +6,7 @@ import { merchantDetail } from "@/server/admin/merchants";
 import { getSetting } from "@/server/admin/settings";
 import { AppError } from "@/server/errors";
 import { pageTitle } from "@/server/page";
+import { merchantBilling } from "@/server/admin/billing";
 import type { TKey } from "@/i18n/translate";
 import { AdminForbidden } from "@/features/admin/Forbidden";
 import { AdminAction } from "@/features/admin/AdminAction";
@@ -28,6 +29,7 @@ export default async function MerchantPage({ params }: { params: Promise<{ id: s
   });
   const tz = await getSetting(db, "reporting_timezone");
   const m = d.merchant;
+  const billing = await merchantBilling(db, actor, id).catch(() => null);
   return (
     <>
       <div className="adm-section-head">
@@ -77,6 +79,38 @@ export default async function MerchantPage({ params }: { params: Promise<{ id: s
           </div>
         </Section>
       </div>
+      {billing ? (
+        <Section
+          title={t("adminBilling.title")}
+          id="billing"
+          actions={
+            can!("billing.manage") && billing.plans.length ? (
+              <AdminAction
+                label={t("adminBilling.change")}
+                title={t("adminBilling.change")}
+                consequence={t("adminBilling.changeConsequence")}
+                path={`/api/admin/merchants/${id}/subscription`}
+                method="PUT"
+                fields={[
+                  { name: "planId", label: t("adminBilling.plan"), type: "select", initial: billing.limits.planId ?? billing.plans[0]!.id, options: billing.plans.filter((p) => p.isActive).map((p) => ({ value: p.id, label: `${p.name} (${p.id})` })) },
+                  { name: "status", label: t("adminBilling.status"), type: "select", initial: billing.limits.billingStatus === "none" ? "active" : billing.limits.billingStatus, options: ["trialing", "active", "past_due", "cancelled", "paused"].map((v) => ({ value: v, label: t(`org.bs_${v}` as TKey) })) },
+                ]}
+                done={t("admin.done")}
+              />
+            ) : null
+          }
+        >
+          <Dl
+            items={[
+              [t("adminBilling.plan"), billing.limits.planId ?? t("adminBilling.none")],
+              [t("adminBilling.status"), t(`org.bs_${billing.limits.billingStatus}` as TKey)],
+              [t("adminBilling.limits"), `shops ${billing.limits.maxShops} · regions ${billing.limits.maxRegions} · staff ${billing.limits.maxStaff ?? "—"}`],
+              [t("adminBilling.usage"), `shops ${billing.usage.shops} · regions ${billing.usage.regions} · staff ${billing.usage.staff}`],
+            ]}
+          />
+          {!billing.plans.length ? <Notice tone="neutral">{t("adminBilling.noPlans")}</Notice> : null}
+        </Section>
+      ) : null}
       <Section title={t("admin.shops")} id="shops">
         <AdminTable
           caption={t("admin.shops")}

@@ -92,6 +92,11 @@ export const CANCELLED_RETENTION_MS = 7 * 24 * 3_600_000;
 export const OFFLINE_GRACE_MS = 72 * 3_600_000;
 
 export const ownerKey = (o: { userId: string; shopId: string }) => `${o.userId}:${o.shopId}`;
+/** The shop of an owner key (Phase 13: sent with every sync request), or null for the legacy owner. */
+export const shopOf = (owner: string): string | null => {
+  const s = owner.split(":")[1];
+  return s && /^[0-9a-f-]{36}$/i.test(s) ? s : null;
+};
 /** Records migrated from local schema v1, which did not record who made them. */
 export const LEGACY_OWNER = "legacy";
 

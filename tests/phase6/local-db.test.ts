@@ -191,9 +191,11 @@ describe("cross-tab lock without the Web Locks API (§46)", () => {
     expect(results.filter((r) => r === "ran").length).toBeGreaterThanOrEqual(1);
     expect(results).toContain("busy");
     // A tab that died while holding the lease: after expiry another tab proceeds.
-    expect(await l.tryLease(A, "ghost", 10, Date.now())).toBe(true);
-    expect(await l.tryLease(A, "tab2", 10, Date.now())).toBe(false);
-    expect(await l.tryLease(A, "tab2", 10, Date.now() + 50)).toBe(true);
+    // One fixed clock: the result must not depend on how fast the machine is.
+    const t0 = Date.now() + 1_000;
+    expect(await l.tryLease(A, "ghost", 10, t0)).toBe(true);
+    expect(await l.tryLease(A, "tab2", 10, t0 + 1)).toBe(false);
+    expect(await l.tryLease(A, "tab2", 10, t0 + 50)).toBe(true);
     l.close();
   });
 });

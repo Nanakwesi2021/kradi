@@ -2,10 +2,11 @@ import "server-only";
 import { and, asc, eq } from "drizzle-orm";
 import type { CreateShopInput, ShopSettingsInput } from "@/lib/validation";
 import type { Db, Executor } from "../db/client";
-import { merchants, shops, staffMembers, users } from "../db/schema";
+import { merchants, organizationMembers, shops, staffMembers, users } from "../db/schema";
 import { AppError, isUniqueViolation } from "../errors";
 import { requirePermission, type Actor, type MerchantContext } from "../auth/context";
 import { writeAudit } from "./audit";
+import { clearActiveShop, revokeDevices } from "../org/shops";
 
 /** Onboarding: creates the merchant tenant, its shop and the owner membership atomically. */
 export async function createShopForOwner(db: Db, actor: Actor, input: CreateShopInput) {
@@ -15,7 +16,8 @@ export async function createShopForOwner(db: Db, actor: Actor, input: CreateShop
       .from(staffMembers)
       .where(and(eq(staffMembers.userId, actor.userId), eq(staffMembers.status, "active")))
       .limit(1);
-    // MVP: one shop per person (multi-shop is P2).
+    // Onboarding creates a person's first organization. Further shops are
+    // added inside that organization (Phase 13, src/server/org/shops.ts).
     if (existing) throw new AppError("CONFLICT", { reason: "already_has_shop" });
 
     await tx.update(users).set({ name: input.ownerName, updatedAt: new Date() }).where(eq(users.id, actor.userId));
@@ -39,6 +41,8 @@ export async function createShopForOwner(db: Db, actor: Actor, input: CreateShop
       role: "owner",
       displayName: input.ownerName,
     });
+    // Phase 13: the person who onboards owns the organization (invisible to a single-shop merchant).
+    await tx.insert(organizationMembers).values({ merchantId: merchant!.id, userId: actor.userId, role: "org_owner", createdBy: actor.userId });
     await writeAudit(tx, {
       shopId: shop!.id,
       actorUserId: actor.userId,
@@ -138,6 +142,9 @@ export async function removeStaff(db: Db, ctx: MerchantContext, staffId: string)
     if (!m) throw new AppError("NOT_FOUND");
     if (m.role === "owner") throw new AppError("FORBIDDEN", { reason: "cannot_remove_owner" });
     await tx.update(staffMembers).set({ status: "suspended" }).where(eq(staffMembers.id, staffId));
+    // Phase 13: their devices can no longer sync for this shop, and it stops being their active shop.
+    await revokeDevices(tx, m.userId, [ctx.shop.id]);
+    await clearActiveShop(tx, m.userId, [ctx.shop.id]);
     await writeAudit(tx, {
       shopId: ctx.shop.id,
       actorUserId: ctx.userId,

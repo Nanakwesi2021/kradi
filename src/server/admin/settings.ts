@@ -8,6 +8,7 @@ import { getPaymentProvider } from "@/integrations/payments/provider";
 import { configuredChannels } from "@/integrations/messaging/channels";
 import { adminAudit, authorizeAdmin, requireAdminPermission, requireReason } from "./core";
 import type { Actor } from "../auth/context";
+import { AI_MODELS, AI_TOOLS } from "../intelligence/ai/catalog";
 
 /**
  * Platform settings (Phase 7 §49). Only settings the code actually reads are
@@ -31,6 +32,41 @@ export const SETTINGS = {
   alert_sync_oldest_pending_hours: {
     default: 24,
     valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 720,
+  },
+  // ---- Phase 12 intelligence and AI controls (§42, §53). Whether each capability is on is a feature flag.
+  /** Merchant home: how many insights are shown at most. */
+  insights_max_visible: {
+    default: 4,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 8,
+  },
+  /** Assistant questions per shop per day (deterministic answers included). */
+  ai_daily_requests_per_shop: {
+    default: 60,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 2_000,
+  },
+  /** Platform-wide ceiling on estimated model spend per UTC day, in micro-USD. Over it: deterministic fallback only. */
+  ai_daily_budget_micros: {
+    default: 5_000_000,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1_000_000_000,
+  },
+  ai_model: {
+    default: "claude-haiku-4-5-20251001",
+    valid: (v: unknown) => typeof v === "string" && (AI_MODELS as readonly string[]).includes(v),
+  },
+  /** Comma-separated subset of the tool catalogue the assistant may use. */
+  ai_allowed_tools: {
+    default: AI_TOOLS.join(","),
+    valid: (v: unknown) => typeof v === "string" && v.split(",").every((t) => (AI_TOOLS as readonly string[]).includes(t.trim())),
+  },
+  /** How long AI usage records (metadata only, never prompt text) are kept. */
+  ai_usage_retention_days: {
+    default: 90,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 7 && (v as number) <= 400,
+  },
+  /** metadata: tools, decision, tokens, cost. off: counts only (tools lists dropped). */
+  ai_logging_level: {
+    default: "metadata",
+    valid: (v: unknown) => v === "metadata" || v === "minimal",
   },
 } as const;
 export type SettingKey = keyof typeof SETTINGS;

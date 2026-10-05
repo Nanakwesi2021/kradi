@@ -7,6 +7,16 @@ import "server-only";
  */
 type Level = "info" | "warn" | "error";
 
+const SENSITIVE_KEY_RE = /^(password|otp|code|token|secret|authorization|cookie|card|cvv|api_?key)/i;
+
+function redact(k: string, v: unknown): unknown {
+  if (SENSITIVE_KEY_RE.test(k)) return "[REDACTED]";
+  if (v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Error)) {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([subK, subV]) => [subK, redact(subK, subV)]));
+  }
+  return serialise(v);
+}
+
 function serialise(v: unknown): unknown {
   if (v instanceof Error) {
     const cause = (v as { cause?: unknown }).cause;
@@ -17,7 +27,7 @@ function serialise(v: unknown): unknown {
 
 function write(level: Level, event: string, fields: Record<string, unknown>) {
   if (process.env.KREDI_DB === "memory" && level !== "error") return; // keep test output readable
-  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, serialise(v)])) });
+  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, redact(k, v)])) });
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else process.stdout.write(`${line}\n`);

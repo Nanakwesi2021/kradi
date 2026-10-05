@@ -208,6 +208,7 @@ export async function actorFromToken(db: Executor, token: string | undefined, re
     requestId,
     sessionCreatedAt: row.session.createdAt,
     reauthenticatedAt: row.session.reauthenticatedAt,
+    activeShopId: row.session.activeShopId,
   };
 }
 

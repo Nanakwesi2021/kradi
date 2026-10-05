@@ -5,7 +5,9 @@ import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { LOCALE_COOKIE, resolveLocale, type Locale } from "@/i18n/config";
 import { translator, type TKey } from "@/i18n/translate";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "./db/client";
+import { organizationMembers } from "./db/schema";
 import { actorFromToken, SESSION_COOKIE } from "./auth/service";
 import { loadMerchantContext, type Actor, type MerchantContext } from "./auth/context";
 import { can, type Permission } from "./auth/permissions";
@@ -43,8 +45,13 @@ export async function requireActor(): Promise<Actor> {
 
 export const requireMerchant = cache(async (): Promise<MerchantContext> => {
   const actor = await requireActor();
-  const ctx = await loadMerchantContext(await getDb(), actor);
-  if (!ctx) redirect("/onboarding");
+  const db = await getDb();
+  const ctx = await loadMerchantContext(db, actor);
+  if (!ctx) {
+    // Phase 13: organization-only roles (regional manager, finance…) have no shop to operate.
+    const [m] = await db.select({ id: organizationMembers.id }).from(organizationMembers).where(and(eq(organizationMembers.userId, actor.userId), eq(organizationMembers.status, "active"))).limit(1);
+    redirect(m ? "/org" : "/onboarding");
+  }
   if (ctx.shop.status !== "active") redirect("/suspended");
   return ctx;
 });

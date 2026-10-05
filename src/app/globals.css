@@ -1380,3 +1380,15 @@ textarea.adm-input {
 .st-NOT_CONFIGURED {
   color: var(--ink2);
 }
+
+/* ---- Phase 12: merchant assistant */
+.btn.ask-btn {
+  width: auto;
+}
+
+/* ---- Phase 13: organization console */
+.chip[aria-current="page"] {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}

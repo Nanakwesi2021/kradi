@@ -1,4 +1,5 @@
 import "server-only";
+import { evaluateReminder } from "../intelligence/reminders";
 import { and, asc, desc, eq, gt, ilike, isNotNull, isNull, like, lt, or, sql, type SQL } from "drizzle-orm";
 import { findByReference, looksLikeReference } from "./ledger";
 import type { CreateCustomerInput, UpdateCustomerInput } from "@/lib/validation";
@@ -433,13 +434,22 @@ export async function updateCreditLimit(db: Db, ctx: MerchantContext, accountId:
   });
 }
 
-/** Manual balance reminder (P1). Queued in the outbox; delivery is Phase 4. */
+/**
+ * Manual balance reminder. Queued in the outbox; the notification worker
+ * delivers it. Since Phase 12 the deterministic reminder policy (cooldown,
+ * 30-day maximum, quiet hours, opt-out) has the final word here too: a
+ * merchant cannot send unlimited reminders by tapping repeatedly.
+ */
 export async function queueReminder(db: Db, ctx: MerchantContext, accountId: string) {
   requireActiveShop(ctx, { allowRestricted: true });
   await requirePermission(db, ctx, "reminder.send");
   const a = await getAccount(db, ctx, accountId);
   if (a.balanceMinor <= 0) throw new AppError("VALIDATION", { fields: { balance: "nothing_owed" } });
-  return db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
+    // One account at a time, so two quick taps cannot both pass the cooldown.
+    await tx.execute(sql`select 1 from ${customerAccounts} where ${customerAccounts.id} = ${accountId} for update`);
+    const decision = await evaluateReminder(tx, ctx.shop.id, accountId);
+    if (!decision.allowed) return { blocked: decision };
     const id = await enqueueNotification(tx, {
       shopId: ctx.shop.id,
       recipientPhone: a.phone,
@@ -457,6 +467,20 @@ export async function queueReminder(db: Db, ctx: MerchantContext, accountId: str
       requestId: ctx.requestId,
       metadata: { notificationId: id },
     });
-    return { queued: true };
+    return { queued: true as const };
   });
+  if (outcome.blocked) {
+    const d = outcome.blocked;
+    await writeAudit(db, {
+      shopId: ctx.shop.id,
+      actorUserId: ctx.userId,
+      action: "intelligence.reminder_blocked",
+      entityType: "customer_account",
+      entityId: accountId,
+      requestId: ctx.requestId,
+      metadata: { reasons: d.reasons, policyVersion: d.policyVersion, facts: d.facts },
+    });
+    throw new AppError("VALIDATION", { fields: { reminder: d.reasons[0]! }, reasons: d.reasons, lastReminderAt: d.facts.lastReminderAt });
+  }
+  return outcome;
 }

@@ -10,7 +10,7 @@ import { foldName } from "@/lib/search";
 import { runSync, type RunReport, type SyncRequestBody, type Transport, type WireResult } from "./engine";
 import { DeviceLock, LocalDb, type CachedCustomer } from "./idb";
 import { NetworkMonitor, type NetworkState } from "./network";
-import { isWaiting, LEGACY_OWNER, needsAttention, newSyncOpDefaults, OFFLINE_GRACE_MS, ownerKey, PRIORITY, type OpKind, type OpResult, type SyncOp } from "./model";
+import { isWaiting, LEGACY_OWNER, needsAttention, newSyncOpDefaults, OFFLINE_GRACE_MS, ownerKey, PRIORITY, shopOf, type OpKind, type OpResult, type SyncOp } from "./model";
 
 /**
  * What the merchant sees about the network and the queue (Phase 6 §5):
@@ -79,7 +79,7 @@ async function catchUp(db: LocalDb, owner: string) {
   const stuck = (await db.list(owner)).filter((o) => o.state === "conflict" || o.state === "failed");
   if (!stuck.length) return;
   const r = await api<{ items: { operationId: string; status: string; result: OpResult | null }[] }>("/api/sync/status", {
-    body: { operationIds: stuck.slice(0, 200).map((o) => o.operationId) },
+    body: { operationIds: stuck.slice(0, 200).map((o) => o.operationId), ...(shopOf(owner) ? { shopId: shopOf(owner) } : {}) },
     timeoutMs: 10_000,
     authRedirect: false,
   });
@@ -177,6 +177,9 @@ export function SyncProvider({ owner: ownerIds, children }: { owner: { userId: s
           const report = await runSync({ store: db, transport: browserTransport, lock: lock.current!, owner, deviceId: device.current, ignoreBackoff: opts.force });
           if (report.status === "busy") return report;
           if (report.reason === "auth" || report.reason === "version") setBlocked(report.reason);
+          // Phase 13: the session now works in another shop (switched in another tab). This queue stays
+          // with its own shop; reload so the page shows the session's shop and its queue.
+          else if (report.reason === "context") router.refresh();
           else if (report.requests > 0 && report.reason !== "network" && report.reason !== "timeout") setBlocked(null);
           if (report.requests > 0 && !report.reason) {
             const now = Date.now();

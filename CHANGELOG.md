@@ -1,5 +1,142 @@
 # Changelog
 
+## 0.13.0 — Phase 13: organizations, regions, multi-shop and scale readiness
+
+Report: [docs/PHASE_13_SCALE_READINESS_REPORT.md](docs/PHASE_13_SCALE_READINESS_REPORT.md).
+
+### Merchant
+- Multi-shop: with a plan that allows it, owners add shops (optionally copying credit rules) and switch shop from the home header or More. Single-shop merchants see no change.
+- `/org` organization console (mobile first): today / 7 / 30-day totals from the shops' ledgers, regions, shops, staff and organization roles, invitations (link valid 7 days, for the invited phone only), transfer, removal, plan and billing status (owner and finance), recent activity, CSV report export.
+- `/join/:token` invitation acceptance; organization-only roles (regional manager, finance) land on `/org`.
+
+### Platform
+- Migration `0013_phase13_organizations.sql` (additive): `regions`, `organization_members` (backfilled `org_owner` per merchant), `invitations`, `shops.region_id`, `sessions.active_shop_id`, `sync_devices.status`, plan `max_shops` / `max_regions`, organization country MA / currency MAD (CHECKs).
+- `src/server/org/*`: role × scope authorization, entitlements, shops/regions/switcher, members, reports.
+- Sync binds every request to its queue's shop and refuses revoked devices; the client keeps such operations queued.
+- Removing staff (shop owner flow) now revokes that shop's devices and clears it as their active shop; organization offboarding also revokes sessions.
+- Admin: `billing.manage` (finance admin, owner; step-up): plans (`PUT /api/admin/plans/:id`) and organization subscriptions (admin merchant page).
+- Anomaly rule `cross_scope_attempts`.
+- Organization report: one anti-join instead of four correlated subqueries (1 000 shops: 1.30 s → 0.82 s).
+
+### Fixes
+- Phase 6 lock test depended on machine speed (two `Date.now()` calls around a 10 ms lease) → fixed clock.
+
+## 0.12.0 — Phase 12: intelligence, automation, risk detection & operational AI
+
+Deterministic first: every figure is a query on the ledger or operational tables; a model may only classify questions (flag, budget, schema validation) and no provider is configured. Report: [docs/PHASE_12_INTELLIGENCE_READINESS_REPORT.md](docs/PHASE_12_INTELLIGENCE_READINESS_REPORT.md).
+
+### Merchant
+- Home: "Needs your attention" panel (at most `insights_max_visible`, prioritised: urgent → financial → operational → recommendation) and an optional TODAY summary; below the Credit / Payment buttons; "Insights unavailable while offline" when offline.
+- Customer page: factual block (payment overdue, last payment, 90-day history, whether a reminder can be sent now and why not). No score, no label.
+- Assistant (`/m/assistant`, flag `merchant_assistant`, off by default): collections today / 7 / 30 days, who owes, recent payments, what happened today, how-to; EN/FR/AR/Darija; answers link to the records; "Record a 100 MAD payment from Ahmed" produces a proposal the merchant confirms, executed by the existing payment endpoint.
+- Reminders (`/m/more/reminders`, owner): cooldown, 30-day maximum, quiet hours, minimum days after a payment, automatic reminders opt-in (flag `automated_reminders`, off by default).
+- **Behaviour change:** the manual "Reminder" button now obeys the reminder policy (cooldown, maximum, quiet hours, opt-out) and explains a refusal.
+
+### Admin
+- `/admin/intelligence`: security, financial, operations, growth, support and AI sections; alerts with what / why / evidence / next step; review (confirm, dismiss, false positive, escalate, resolve) with reason and audit; run detection now; reconciliation queue in investigation order; error clusters and incident candidates (create incident through the existing workflow); stuck offline devices and refusals by app version; payment providers 24 h vs 7 days; churn (LOW/MEDIUM/HIGH with reasons); subscriptions; MRR ACTUAL vs FORECAST with method, periods, uncertainty, assumptions (INSUFFICIENT_DATA under 3 months); AI usage, cost, budget, provider status; rule feedback (precision only with ≥ 10 reviews).
+- Support case page: case assistant (redacted summary, suggested category/priority, related records, duplicates, related incidents, next step).
+- Permissions `intelligence.view`, `intelligence.review`, `ai.view`; settings `insights_max_visible`, `ai_daily_requests_per_shop`, `ai_daily_budget_micros`, `ai_model`, `ai_allowed_tools`, `ai_usage_retention_days`, `ai_logging_level`.
+
+### Platform
+- `src/server/intelligence/*`: insights, reminders policy + automation, 12 anomaly rules (`anomaly-rules/1`), churn rules (`churn-rules/1`), operational intelligence, AI provider abstraction, guard, intent parser, tools, assistant, usage.
+- `POST /api/internal/intelligence` scheduler (anomalies, automated reminders, AI usage retention).
+- Audit actions: `intelligence.anomaly_reviewed`, `intelligence.detection_run`, `intelligence.reminder_policy_updated`, `intelligence.reminder_blocked`, `intelligence.automated_reminder_queued`, `ai.action_proposed`.
+
+### Fixes found during the Phase 12 audit
+- Phase 8, 9 and 11 tests created and migrated their database inside the test body and timed out under load (12 intermittent failures); setup moved to hooks.
+- Roadmap claimed Phase 10 (billing, plan enforcement) was done; only two tables exist. Corrected.
+- `package.json` / `APP_VERSION` still said 0.7.0 after Phases 8–11; now 0.12.0.
+
+## 0.11.0 — Phase 11: growth engine, merchant acquisition, CRM, referrals, retention & business intelligence
+
+### Merchant Lifecycle & CRM Foundation
+- **10-State Merchant Lifecycle Model**: Deterministic evaluation (`LEAD` -> `INVITED` -> `REGISTERED` -> `ONBOARDING` -> `ACTIVATED` -> `ACTIVE` -> `AT_RISK` -> `DORMANT` -> `CHURNED` -> `REACTIVATED`) based strictly on verifiable milestone evidence.
+- **Diagnostic Merchant Health Score**: Implemented internal operational health algorithm (0-100) scoring activity recency, 30-day transaction volume, customer reach, repayment recording ratio, and sync health. Internal diagnostic tool for customer success only; explicitly decoupled from customer creditworthiness.
+- **Rule-Based Churn Risk Engine**: Configurable churn indicators detecting inactivity thresholds (7/14/30 days), zero transaction volume, incomplete onboarding, and stale sync queues.
+- **Audited Customer Success Operations**: Admin CRM routes (`/api/admin/growth/crm/[id]`) for adding internal notes, assigning account owners, and managing customer success tasks (`OPEN`, `IN_PROGRESS`, `WAITING`, `COMPLETED`, `CANCELLED`).
+- **Dynamic Merchant Segmentation**: Queryable, reproducible cohort segmentation (`new_merchants`, `activated`, `highly_active`, `low_activity`, `dormant`, `at_risk`, `churned`, `referred`).
+
+### Referral Engine & Multi-Signal Anti-Fraud Defense
+- **Referral Generation**: Dedicated merchant referral interface (`/m/more/referral`) generating human-readable codes (`KREDI-XXXXXX`), WhatsApp deep links, SMS templates, and secure QR tokens.
+- **Anti-Fraud Guardrails**: Complete defense suite against self-referral, duplicate referral attribution, and circular referral loops between colluding merchants.
+- **Strict Activation Qualification**: Referral qualification is strictly gated by the 6-milestone merchant activation check (`checkMerchantActivation`); rewards cannot be triggered by mere account creation or link clicks.
+- **Auditable Rewards Distribution**: Support for subscription credits and fee waivers with complete audit trail entries (`audit_logs`) and zero ability to modify financial ledgers.
+
+### Campaigns, Attribution & Consent Separation
+- **Privacy-Safe Campaign Attribution**: UTM parameter tracking (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`) without capturing or logging sensitive financial details or customer PII.
+- **Marketing Consent Separation**: Formal segregation of mandatory transactional service notifications (credit alerts, receipts, OTPs) from promotional marketing campaigns. Full opt-in and opt-out support via `marketing_consents`.
+
+### Targeted Announcements & Safe Experimentation
+- **In-App Announcements System**: Targeted announcements (`/api/admin/growth/announcements` and `/api/m/announcements`) filtered by audience criteria (cohort, subscription plan, lifecycle state, language), with read/dismiss tracking.
+- **Deterministic Experimentation Engine**: Safe variant allocation using DJB2 hashing on user ID with strict non-financial invariant enforcement (experiments cannot alter financial calculations, ledger operations, or security policies).
+
+### Business Intelligence & Analytics Quality
+- **Growth & Regional Analytics**: Built comprehensive BI service (`src/server/growth/bi.ts`) computing DAM, WAM, MAM, retention/churn rates, and geographic distribution across all 12 Moroccan economic regions.
+- **Automated Analytics Quality Check**: Integrated verification detecting duplicate events, missing attribution, invalid referral states, and unlinked rewards without altering financial records.
+
+### Automated Test Coverage
+- `tests/phase11/growth-lifecycle-crm.test.ts`: Lifecycle transitions, health scoring, churn detection, and CRM notes/tasks.
+- `tests/phase11/referrals-fraud-rewards.test.ts`: Referral attribution, self-referral rejection, loop rejection, 6-milestone qualification, and reward audit trail.
+- `tests/phase11/campaigns-announcements-experiments.test.ts`: UTM attribution, marketing consent separation, announcement targeting, and experimentation safety invariants.
+- **Total Phase 11 Test Results**: 13/13 passing tests.
+
+## 0.9.0 — Phase 9: controlled pilot, product analytics, support operations & launch readiness
+
+### Pilot Cohort Management & Feature Flagging
+- **Pilot Cohort Architecture**: Added `pilot_cohorts` and `pilot_cohort_memberships` supporting 6 governed cohort lifecycle states (`INVITED`, `ONBOARDING`, `ACTIVE`, `PAUSED`, `COMPLETED`, `EXITED`), support owner assignment, and notes.
+- **Advanced Flag Targeting**: Extended feature flag evaluation with environment scoping, cohort targeting, shop ID targeting, role targeting, and deterministic percentage rollouts based on DJB2 hashing.
+- **Admin Cohort API**: Built `/api/admin/cohorts`, `/api/admin/cohorts/[id]`, and `/api/admin/cohorts/[id]/members` with strict RBAC enforcement (`cohort.manage`) and admin audit logging.
+
+### Product Analytics & Activation Funnel
+- **Privacy-Conscious Telemetry**: Implemented privacy-first analytics pipeline (`src/server/domain/analytics.ts`) with strict property whitelisting. Unconditionally drops passwords, OTPs, auth tokens, transaction amounts, and raw balances.
+- **6-Milestone Merchant Activation Funnel**: Built automated activation tracker evaluating: (1) Account Created, (2) Shop Configured, (3) First Customer Created, (4) First Credit Posted, (5) First Payment Posted, and (6) First Successful Sync.
+- **Authoritative Financial Analytics**: Built `/api/admin/analytics/funnel` pulling core metrics (total credit, repayments, outstanding balance, reversal count) exclusively from `ledger_transactions` and `customer_accounts`.
+
+### Support Operations & Data Quality
+- **In-App Pilot Feedback & Diagnostic Intake**: Implemented `/api/m/feedback` allowing merchants to submit feedback and report issues with automatic, zero-leakage diagnostic metadata capture (app version, OS, device, network, last sync time).
+- **Merchant Health Monitoring**: Built `/api/admin/merchants/[id]/health` calculating operational health status (`healthy`, `attention_needed`, `at_risk`) from activation milestones, pending sync queues, support tickets, and reversal ratios.
+- **Automated Data Quality Audit Engine**: Implemented `/api/admin/analytics/data-quality` executing 6 non-mutating checks: non-negative balances, ledger-to-balance reconciliation, currency invariants, duplicate sync queue operations, stale pending payments, and orphaned accounts.
+
+### Automated Testing & Verification
+- **Phase 9 Test Suites**:
+  - `tests/phase9/pilot-cohorts-flags.test.ts`: 3 tests covering cohort CRUD, membership isolation, and cohort-targeted flag rollouts.
+  - `tests/phase9/pilot-funnel-analytics.test.ts`: 3 tests covering the 6-milestone merchant activation journey, conversion funnel, and authoritative financial metrics.
+  - `tests/phase9/pilot-support-data-quality.test.ts`: 3 tests covering in-app feedback with diagnostic capture, merchant health evaluation, and automated data quality audits.
+- **Test Suite Total**: 34 passing test files, 293 automated tests (100% pass rate).
+
+### Documentation
+- Created `docs/PILOT_PLAN.md`: Scope, cohort structure (`PILOT-CAS-01`, `PILOT-RAB-01`), 5-stage rollout progression, and success criteria.
+- Created `docs/PILOT_RUNBOOK.md`: Field onboarding checklist, carnet paper migration, counter QR deployment, and offline troubleshooting.
+- Created `docs/PRODUCT_ANALYTICS.md`: Event taxonomy, property whitelisting, privacy invariants, and funnel definitions.
+- Created `docs/SUPPORT_RUNBOOK.md`: In-app feedback intake, diagnostic metadata rules, support SLAs, and merchant health monitoring.
+- Created `docs/INCIDENT_RESPONSE.md`: SEV-1 to SEV-4 definitions, on-call protocol, and §21 Cardinal Financial Incident Rule.
+- Created `docs/LAUNCH_CHECKLIST.md`: Formal 7-category launch checklist with PASS/FAIL criteria.
+- Created `docs/ROLLBACK_PLAN.md`: Explicit rollback criteria (§32) and executable operational rollback procedures.
+- Created `docs/DATA_QUALITY.md`: Automated check specifications and read-only non-mutating invariant.
+- Created `docs/PHASE_9_PILOT_READINESS_REPORT.md`: Comprehensive Phase 9 deliverable report with scorecards, findings, risks, and GO decision.
+
+## 0.8.0 — Phase 8: production hardening, security, QA & end-to-end validation
+
+### Security & Hardening
+- **Database Immutability Triggers**: Added PostgreSQL trigger `prevent_ledger_mutation` that aborts any `UPDATE`, `DELETE`, or `TRUNCATE` operations on `ledger_transactions` with `KREDI_IMMUTABLE`. Added `prevent_audit_mutation` for `audit_logs`.
+- **Operational Log Sanitization**: Added recursive key regex masking in `src/server/log.ts` preventing credentials, OTPs, auth tokens, session secrets, and payment credentials from appearing in server logs.
+- **Production Security Headers**: Added HSTS (`max-age=63072000; includeSubDomains; preload`), CSP, and strict origin validation for mutative HTTP endpoints in `next.config.ts`.
+- **Dual-Mode Health Probes**: Enhanced `/api/health` with a sub-millisecond liveness probe and an active database readiness probe (`/api/health?ready=1`) that exposes zero system metadata.
+- **Tenant Isolation & IDOR Proof**: Audited and proved that all customer, payment, credit, and shop resources strictly enforce tenant bounds and return 404/403 upon cross-merchant tampering.
+
+### Automated Test Suites
+- **Security & Tenancy Hardening Suite (`tests/phase8/security-tenancy-hardening.test.ts`)**: 8 automated tests covering OTP lifecycle, session revocation, IDOR, staff privilege boundaries, admin RBAC boundaries, XSS/injection, and CSRF origin verification.
+- **Financial Invariants Suite (`tests/phase8/financial-invariants.test.ts`)**: 5 automated tests verifying DB trigger immutability, reversal single-use rules, balance non-negativity, idempotency replays, and platform-wide ledger-to-balance reconciliation (0 mismatches).
+- **End-to-End Critical Paths Suite (`tests/phase8/e2e-critical-paths.test.ts`)**: 5 automated tests covering the Golden-Path E2E Journey (§61), Security & RBAC Journey (§63), Digital Payment & Webhook Journey (§64), Admin Operations Journey (§65), and Trilingual Key Parity across English, French, and Moroccan Arabic with RTL support (§73, §74, §84).
+- **Total Test Suite**: 31 test files, 284 passing automated tests (100% pass rate).
+
+### Documentation
+- Created `docs/PRODUCTION_READINESS.md`: 18-category scorecard (4.8/5.0), production launch checklist, blocker evaluation, and GO decision.
+- Created `docs/SECURITY_AUDIT.md`: P0-P3 classifications, threat modeling, attack scenario analyses, and verification evidence.
+- Created `docs/PERFORMANCE_AUDIT.md`: DB indexes, slow query analysis, mobile 3G considerations, latency baselines, and stress limits.
+- Created `docs/E2E_TEST_REPORT.md`: Comprehensive walkthrough of golden-path, failure/sync, security, payment, and admin journeys.
+- Created `docs/DISASTER_RECOVERY.md`: RPO/RTO metrics, PostgreSQL WAL PITR backup strategy, and outage recovery playbooks.
+
 ## 0.7.0 — Phase 7: platform administration and governance
 
 ### Major features

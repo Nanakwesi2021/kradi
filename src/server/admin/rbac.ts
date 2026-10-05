@@ -59,6 +59,14 @@ export const ADMIN_PERMISSIONS = [
   "incident.manage",
   "admin.view",
   "admin.manage",
+  /** Phase 12: anomaly, churn, operational intelligence (evidence only, never actions on money). */
+  "intelligence.view",
+  /** Confirm / dismiss / escalate / mark false positive an anomaly. */
+  "intelligence.review",
+  /** AI usage, cost and provider status. */
+  "ai.view",
+  /** Phase 13: plans and organization subscriptions (billing authority on the KREDI side). */
+  "billing.manage",
 ] as const;
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
 
@@ -95,6 +103,9 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
     "incident.view",
     "incident.manage",
     "admin.view",
+    "intelligence.view",
+    "intelligence.review",
+    "ai.view",
   ],
   /** Keeps queues, providers and sync healthy. */
   operations_admin: [
@@ -113,6 +124,9 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
     "incident.manage",
     "report.view",
     "configuration.view",
+    "intelligence.view",
+    "intelligence.review",
+    "ai.view",
   ],
   /** Answers merchants and customers. Sees masked phone numbers only. */
   support_admin: [
@@ -145,6 +159,9 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
     "report.view",
     "report.export",
     "support.view",
+    "intelligence.view",
+    "intelligence.review",
+    "billing.manage",
   ],
   /** Watches access and abuse; can stop a merchant, cannot touch money. */
   security_admin: [
@@ -162,6 +179,9 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
     "incident.manage",
     "configuration.view",
     "admin.view",
+    "intelligence.view",
+    "intelligence.review",
+    "ai.view",
   ],
   /** Aggregates only: no customer, transaction or audit detail. */
   analytics_admin: [...VIEW_BASE, "report.view", "report.export"],
@@ -189,6 +209,7 @@ export const STEP_UP: ReadonlySet<AdminPermission> = new Set<AdminPermission>([
   "configuration.update",
   "flags.update",
   "admin.manage",
+  "billing.manage",
 ]);
 
 /** Admin sessions are shorter than merchant sessions (§54). */

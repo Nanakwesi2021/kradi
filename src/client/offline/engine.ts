@@ -1,6 +1,6 @@
 import type { ErrorCode } from "@/lib/errors";
 import { LOCAL_SCHEMA_VERSION, APP_VERSION, SYNC_BATCH_MAX, SYNC_PROTOCOL } from "@/lib/sync-protocol";
-import { backoffMs, MAX_SERVER_ATTEMPTS, type OpResult, type SyncOp } from "./model";
+import { backoffMs, MAX_SERVER_ATTEMPTS, shopOf, type OpResult, type SyncOp } from "./model";
 
 /**
  * The one synchronization engine (Phase 6 §15). Screens never send queued
@@ -34,6 +34,8 @@ export interface WireOperation {
 
 export interface SyncRequestBody {
   protocol: number;
+  /** Phase 13: the shop this queue belongs to (from the owner key); the server refuses any other shop. */
+  shopId?: string;
   deviceId: string;
   appVersion: string;
   localSchemaVersion: number;
@@ -56,6 +58,8 @@ export type TransportResult =
   | { kind: "auth" }
   /** The user may no longer act for this shop (removed, suspended). */
   | { kind: "forbidden"; code: ErrorCode }
+  /** Phase 13: the session works in another shop, or this device was revoked for this shop. Kept queued, never replayed elsewhere. */
+  | { kind: "context" }
   | { kind: "version"; details?: Record<string, unknown> }
   /** The request as a whole was refused as malformed. */
   | { kind: "invalid" }
@@ -81,7 +85,7 @@ export interface EngineDeps {
   batchSize?: number;
 }
 
-export type StopReason = "network" | "timeout" | "auth" | "forbidden" | "version" | "server";
+export type StopReason = "network" | "timeout" | "auth" | "forbidden" | "version" | "server" | "context";
 
 export interface RunReport {
   status: "busy" | "done" | "stopped";
@@ -164,6 +168,7 @@ export async function runSync(d: EngineDeps): Promise<RunReport> {
       report.requests += 1;
       const res = await d.transport.send({
         protocol: SYNC_PROTOCOL,
+        ...(shopOf(d.owner) ? { shopId: shopOf(d.owner)! } : {}),
         deviceId: d.deviceId,
         appVersion: APP_VERSION,
         localSchemaVersion: LOCAL_SCHEMA_VERSION,
@@ -182,7 +187,7 @@ export async function runSync(d: EngineDeps): Promise<RunReport> {
         await d.store.putMany(ops);
         return { status: "stopped" as const, reason: res.kind };
       }
-      if (res.kind === "auth" || res.kind === "version") {
+      if (res.kind === "auth" || res.kind === "version" || res.kind === "context") {
         for (const o of ops) o.state = "queued";
         await d.store.putMany(ops);
         return { status: "stopped" as const, reason: res.kind };

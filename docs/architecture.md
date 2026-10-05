@@ -286,3 +286,122 @@ Merchants progress through an explicit state machine (`merchants.status`):
 - **Asynchronous Jobs**: Large exports run in the background via `export_jobs`.
 - **Excel Compatibility**: CSV files are prefixed with UTF-8 BOM (`\uFEFF`) to prevent corrupting Arabic/French characters in desktop spreadsheet applications.
 
+---
+
+## Production Hardening & Security Architecture (Phase 8)
+
+### 1. Database-Level Financial Immutability
+In addition to application-level append-only logic, the database engine executes PostgreSQL triggers:
+- `prevent_ledger_mutation`: Automatically rejects any `UPDATE`, `DELETE`, or `TRUNCATE` issued against `ledger_transactions` with code `KREDI_IMMUTABLE`.
+- `prevent_audit_mutation`: Enforces strict immutability on `audit_logs`.
+- Non-negative balances are guarded by `CHECK (balance_minor >= 0)` on `customer_accounts`.
+
+### 2. Operational Log Sanitization
+Structured JSON logging (`src/server/log.ts`) employs recursive sanitization using regex mask `SENSITIVE_KEY_RE = /^(password|otp|code|token|secret|authorization|cookie|card|cvv|api_?key)/i`. Under no circumstance are plain-text OTPs, tokens, or session secrets output to server logs or traces.
+
+### 3. Dual Health & Readiness Probes
+The `/api/health` route implements zero-leakage container orchestration probes:
+- Default `GET /api/health`: Liveness probe returning 200 `{ data: { ok: true } }` without touching backend storage.
+- `GET /api/health?ready=1`: Readiness probe executing `SELECT 1` on the PostgreSQL pool. If the database is disconnected, it responds with status 503 `{ error: { ok: false, ready: false } }` without leaking network topology or database credentials.
+
+### 4. Defense-in-Depth Security Headers
+Configured across all Next.js routes:
+- HSTS with 2-year duration, subdomains, and preload (`max-age=63072000; includeSubDomains; preload`).
+- Content Security Policy (CSP) restricting frame embedding and script injection.
+- X-Content-Type-Options: `nosniff`.
+- X-Frame-Options: `DENY`.
+
+---
+
+## Controlled Pilot, Analytics & Support Architecture (Phase 9)
+
+### 1. Pilot Cohort & Feature Flagging Architecture
+- **Pilot Cohorts (`pilot_cohorts`)**: Enables grouping merchants and shops into isolated pilot test batches (`PILOT-CAS-01`, `PILOT-RAB-01`) with controlled lifecycle progression (`INVITED` -> `ONBOARDING` -> `ACTIVE` -> `PAUSED` -> `COMPLETED` -> `EXITED`).
+- **Targeted Flags**: Evaluated dynamically based on environment, cohort membership, shop ID, role, and deterministic percentage hash (DJB2) without application redeployment.
+- **Tenant Safety**: Cohort management cannot bypass tenant isolation; merchants operate strictly within their authenticated tenant boundaries.
+
+### 2. Privacy-Conscious Telemetry & 6-Milestone Activation
+- **Zero Financial Leakage**: Telemetry pipeline strictly whitelists safe metadata keys. Financial amounts, account balances, and authentication credentials are completely excluded.
+- **Activation Funnel**: Automated evaluation of the 6 core milestones required for operational merchant activation: (1) Account Created, (2) Shop Configured, (3) Customer Added, (4) First Credit Posted, (5) First Payment Posted, and (6) First Successful Offline Sync.
+- **Authoritative Ledger Metrics**: All high-level financial metrics (total credit, repayments, outstanding balances, reversal rates) are computed directly from `ledger_transactions` and `customer_accounts`.
+
+### 3. Support Operations & Automated Data Quality
+- **In-App Feedback & Diagnostics**: Direct merchant reporting route (`/api/m/feedback`) with zero-leakage diagnostic capture (app version, OS, device model, network state, last sync timestamp).
+- **Merchant Health Monitoring**: Automated operational health classification (`healthy`, `attention_needed`, `at_risk`) based on sync queue age, open support tickets, and reversal ratios.
+- **Automated Data Quality Audits**: Non-mutating audit routines (`src/server/reporting/data-quality.ts`) checking 6 financial invariants: balance non-negativity, ledger-to-account sum equality, currency correctness, sync queue deduplication, and orphaned record detection.
+
+---
+
+## Growth, CRM, Referrals & Business Intelligence Architecture (Phase 11)
+
+### 1. Merchant Lifecycle & CRM Engine
+- **Deterministic 10-State Progression**: Evaluates merchants across `LEAD`, `INVITED`, `REGISTERED`, `ONBOARDING`, `ACTIVATED`, `ACTIVE`, `AT_RISK`, `DORMANT`, `CHURNED`, and `REACTIVATED`. Transition criteria are strictly rule-based and derived from database invariants (shop setup, customer creation, ledger entries, and sync timestamps).
+- **Diagnostic Merchant Health Score (0-100)**: Evaluates operational engagement (activity recency, 30-day transaction volume, active customer count, repayment recording ratio, and sync queue health). Health scores are strictly operational diagnostics for customer success and support staff; they never determine borrowing limits or customer creditworthiness.
+- **Customer Success Tasks & Notes**: Internal CRM tools allowing customer success operators to maintain audited notes, assign account owners, and manage resolution tasks (`OPEN`, `IN_PROGRESS`, `WAITING`, `COMPLETED`, `CANCELLED`).
+- **Queryable Segmentation**: Dynamically segments merchants into distinct, non-overlapping cohorts (`new_merchants`, `activated`, `highly_active`, `low_activity`, `dormant`, `at_risk`, `churned`, `referred`) for targeted success interventions.
+
+### 2. Anti-Fraud Referral Engine & Activation Milestone Qualification
+- **Human-Friendly Referral Generation**: Generates collision-resistant codes (`KREDI-XXXXXX`), WhatsApp click-to-chat links, SMS templates, and secure QR referral tokens.
+- **Multi-Signal Anti-Fraud Suite**: Validates incoming referrals against three critical fraud scenarios:
+  1. *Self-Referral Prevention*: A merchant cannot refer themselves or shops they own/operate.
+  2. *Duplicate Attribution Prevention*: A referee shop can only be referred once in its lifetime.
+  3. *Circular Referral Loop Prevention*: Prevents mutual collusion chains (e.g., Merchant A refers Merchant B who refers Merchant A).
+- **Milestone-Gated Qualification**: Referral qualification strictly requires the referee to complete the full 6-milestone merchant activation check (`checkMerchantActivation`). Rewards cannot be unlocked by simple registration.
+- **Auditable Concessions**: Rewards are stored as promotional subscription credits or discounts with full audit trail entries. Ledger balances, cash accounts, and credit limits are strictly untouchable.
+
+### 3. Campaign Attribution & Marketing Consent Architecture
+- **UTM Tracking**: Ingests campaign attribution (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`) during onboarding without capturing customer PII or transaction details.
+- **Strict Consent Separation**: Differentiates transactional service notifications from promotional marketing communications. Marketing campaigns require explicit opt-in (`marketing_consents`), and unsubscribes are immediately honored across all channels.
+
+### 4. Announcements & Safe Experimentation Engine
+- **Targeted In-App Announcements**: Configurable announcements filtered by cohort, subscription plan, lifecycle stage, and language (English, French, Moroccan Arabic with RTL).
+- **Safe Deterministic Variant Allocation**: DJB2 hashing on user ID assigns users to experiment variants without tracking cookies. Non-financial safety invariants ensure experimentation never touches ledger calculations, balance formulas, or security rules.
+
+### 5. Business Intelligence & Regional Analytics
+- **Authoritative BI Dashboards**: Computes Daily Active Merchants (DAM), Weekly Active Merchants (WAM), Monthly Active Merchants (MAM), retention cohorts, and churn rates.
+- **12 Moroccan Economic Regions**: Aggregates merchant distribution and activity across Morocco's 12 official administrative regions without capturing GPS coordinates or customer locations.
+- **Zero Financial Coupling**: BI and analytics queries read from dedicated aggregation routes; telemetry failures or reporting latency never impede the execution of core financial transactions or offline synchronization.
+
+
+
+## Intelligence, automation & operational AI (Phase 12)
+
+Details: [AI_ARCHITECTURE.md](AI_ARCHITECTURE.md), [INTELLIGENCE_ENGINE.md](INTELLIGENCE_ENGINE.md), [ANOMALY_DETECTION.md](ANOMALY_DETECTION.md), [AUTOMATION_ENGINE.md](AUTOMATION_ENGINE.md).
+
+```
+ledger / operational tables ──► src/server/intelligence/*  (SQL rules, versioned)
+                                   │
+            ┌──────────────────────┼─────────────────────────────┐
+            ▼                      ▼                             ▼
+   merchant insights        anomaly records               assistant (ai/*)
+   daily summary            (review by admin)             rules → [optional model classifier]
+   customer facts           churn / clusters / forecast   → permissioned shop-scoped tool
+            │                      │                             │
+            ▼                      ▼                             ▼
+   links to records         existing admin workflows      answer = i18n key + DB values
+                            (suspend, correction,          proposal → merchant confirms →
+                             incident, case update)        POST /api/accounts/:id/payment
+```
+
+- **Never writes money.** `src/server/intelligence` writes only `intelligence_anomalies`, `reminder_policies`, `ai_usage_events`, the notification outbox (through `enqueueNotification`) and the audit log; a test scans the source.
+- **Flags** (closed registry, server-enforced): `merchant_insights` (on), `smart_reminders` (on), `automated_reminders` (off), `merchant_assistant` (off), `anomaly_detection` (on, platform), `ai_model_provider` (off, platform).
+- **Settings**: `insights_max_visible`, `ai_daily_requests_per_shop`, `ai_daily_budget_micros`, `ai_model`, `ai_allowed_tools`, `ai_usage_retention_days`, `ai_logging_level` (owner, step-up, audited).
+- **Scheduler**: `POST /api/internal/intelligence` (anomalies → automated reminders → AI usage retention), each step isolated.
+- **Admin**: `/admin/intelligence` (`intelligence.view`), review (`intelligence.review`), AI usage (`ai.view`); case assistant panel on `/admin/support/:id`.
+- **Merchant**: insights panel on home (below Credit / Payment), facts on the customer page, `/m/assistant` (flag), `/m/more/reminders` (owner).
+- **Manual reminders** now go through the same reminder policy as automated ones.
+
+## Organizations, regions and multi-shop (Phase 13)
+
+Details: [MULTI_TENANCY_ARCHITECTURE.md](MULTI_TENANCY_ARCHITECTURE.md), [AUTHORIZATION_SCOPE_MODEL.md](AUTHORIZATION_SCOPE_MODEL.md), [MULTI_SHOP_ARCHITECTURE.md](MULTI_SHOP_ARCHITECTURE.md).
+
+```
+user ─ session(active_shop_id) ─┬─ staff_members(shop, role)   → loadMerchantContext → /m, /api/accounts…, /api/sync
+                                └─ organization_members(org, role, region?) → orgContext → /org, /api/org/:orgId/…
+merchants (= organization) ─ regions ─ shops ─ customer_accounts ─ ledger_transactions
+```
+
+- Organization roles administer and see aggregates; operating a shop always needs a staff membership there.
+- `src/server/org/`: `scope.ts` (role × scope, NOT_FOUND outside scope, `org.denied` audit), `entitlements.ts` (the only place plan limits are decided), `shops.ts` (switcher, create shop/region, revocation helpers), `members.ts` (invitations, transfer, offboarding), `reports.ts` (shop/region/org report from the ledger, billing view, scoped audit).
+- Sync: `shopId` in every request must equal the session's shop; revoked devices refused; the device keeps such operations queued.
+- Billing account = organization; `past_due`/`cancelled`/`paused` blocks growth only.

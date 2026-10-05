@@ -9,6 +9,9 @@ import { getDb, type Db } from "../db/client";
 import { AppError } from "../errors";
 import { loadMerchantContext, type Actor, type MerchantContext } from "../auth/context";
 import { actorFromToken, SESSION_COOKIE } from "../auth/service";
+import { contextFromApiKey, type ApiScope } from "../auth/api_keys";
+import { annotate, newSpanId, runWithContext, traceFromHeader, traceparent } from "../observability/context";
+import { consume, LIMITS } from "../resilience/rate-limit";
 import { scheduleNotificationWork } from "../background";
 import { recordRequest } from "../metrics";
 import { assertAdminSession, authorizeAdmin } from "../admin/core";
@@ -57,6 +60,12 @@ interface Options<A extends Auth, S extends z.ZodType | undefined> {
   body?: S;
   /** Admin routes: the permission checked (and step-up, and denial audit) before the handler runs. */
   permission?: A extends "admin" ? AdminPermission : never;
+  /**
+   * Public API (/api/v1) only: the route also accepts `Authorization: Bearer
+   * kr_live_…` API keys holding this scope. Routes without it never accept a
+   * key, whatever the header says.
+   */
+  apiScope?: A extends "merchant" ? ApiScope : never;
 }
 
 export function json(data: unknown, init?: ResponseInit) {
@@ -112,29 +121,63 @@ export function route<A extends Auth, S extends z.ZodType | undefined = undefine
 ) {
   return async (req: Request, routeCtx?: { params?: Promise<Record<string, string>> }): Promise<Response> => {
     const requestId = randomUUID();
+    const trace = traceFromHeader(req.headers.get("traceparent"));
+    const obs = { requestId, traceId: trace.traceId, spanId: newSpanId() };
+    return runWithContext(obs, () => handle(req, routeCtx, requestId, obs));
+  };
+
+  async function handle(req: Request, routeCtx: { params?: Promise<Record<string, string>> } | undefined, requestId: string, obs: { traceId: string; spanId: string }): Promise<Response> {
     const started = Date.now();
+    const path = new URL(req.url).pathname;
+    const traceHeaders = { "X-Request-Id": requestId, "X-Trace-Id": obs.traceId, traceparent: traceparent(obs) };
     let locale: Locale = resolveLocale({ cookie: readCookie(req, LOCALE_COOKIE), acceptLanguage: req.headers.get("accept-language") });
     let actorId: string | null = null;
+    let apiKeyId: string | null = null;
     try {
-      if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) throw new AppError("FORBIDDEN", { reason: "origin" });
+      const bearer = opts.apiScope ? /^Bearer (kr_live_\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1] : undefined;
+      // CSRF: cookie-authenticated writes must be same-origin. A Bearer API key is not sent
+      // automatically by browsers, so key requests are exempt (and never read the cookie).
+      if (!bearer && req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) throw new AppError("FORBIDDEN", { reason: "origin" });
       const db = await getDb();
 
-      const actor = await actorFromToken(db, readCookie(req, SESSION_COOKIE), requestId);
+      let actor: Actor | null = null;
+      let merchant: MerchantContext | null = null;
+      if (bearer) {
+        const key = await contextFromApiKey(db, bearer, requestId);
+        if (!key) throw new AppError("UNAUTHENTICATED", { reason: "api_key" });
+        if (!key.scopes.includes(opts.apiScope!)) throw new AppError("FORBIDDEN", { reason: "api_scope", scope: opts.apiScope });
+        actor = key.actor;
+        merchant = key.merchant;
+        apiKeyId = key.keyId;
+        const perKey = await consume(db, `k:${key.keyId}`, LIMITS.apiKeyPerMin, 60);
+        const perShop = perKey.allowed ? await consume(db, `ks:${key.merchant.shop.id}`, LIMITS.apiShopPerMin, 60) : perKey;
+        if (!perKey.allowed || !perShop.allowed) throw new AppError("RATE_LIMITED", { retryAfterSec: Math.max(perKey.retryAfterSec, perShop.retryAfterSec) });
+      } else {
+        actor = await actorFromToken(db, readCookie(req, SESSION_COOKIE), requestId);
+      }
+
       if (opts.auth !== "none" && !actor) {
         throw new AppError(readCookie(req, SESSION_COOKIE) ? "SESSION_EXPIRED" : "UNAUTHENTICATED");
       }
       if (actor) {
         locale = actor.locale;
         actorId = actor.userId;
+        annotate({ actorId });
       }
       if (opts.auth === "admin") {
         assertAdminSession(actor!);
-        if (opts.permission) await authorizeAdmin(db, actor!, opts.permission, { entityType: "api", entityId: new URL(req.url).pathname });
+        if (opts.permission) await authorizeAdmin(db, actor!, opts.permission, { entityType: "api", entityId: path });
       }
-      let merchant: MerchantContext | null = null;
       if (opts.auth === "merchant") {
-        merchant = await loadMerchantContext(db, actor!);
+        merchant ??= await loadMerchantContext(db, actor!);
         if (!merchant) throw new AppError("SHOP_REQUIRED");
+        annotate({ shopId: merchant.shop.id, organizationId: merchant.shop.merchantId });
+      }
+      // Per-person request budget (all instances share it). Keys have their own buckets above.
+      if (actor && !apiKeyId) {
+        const write = req.method !== "GET" && req.method !== "HEAD";
+        const r = await consume(db, `u:${actor.userId}:${write ? "w" : "r"}`, write ? LIMITS.actorWritePerMin : LIMITS.actorReadPerMin, 60);
+        if (!r.allowed) throw new AppError("RATE_LIMITED", { retryAfterSec: r.retryAfterSec });
       }
 
       let body: unknown = undefined;
@@ -165,14 +208,13 @@ export function route<A extends Auth, S extends z.ZodType | undefined = undefine
         actor: actor as never,
         merchant: merchant as never,
       });
-      const path = new URL(req.url).pathname;
       // Any successful write may have emitted domain events: let the
       // notification worker pick them up after the response is sent.
       if (req.method !== "GET" && req.method !== "HEAD") scheduleNotificationWork(db);
       if (result instanceof Response) {
-        result.headers.set("X-Request-Id", requestId);
-        recordRequest(Date.now() - started, result.status);
-        log.info("api", { requestId, method: req.method, path, status: result.status, ms: Date.now() - started, actorId });
+        for (const [k, v] of Object.entries(traceHeaders)) result.headers.set(k, v);
+        recordRequest(Date.now() - started, result.status, path);
+        log.info("api", { method: req.method, path, status: result.status, ms: Date.now() - started, actorId, ...(apiKeyId ? { apiKeyId } : {}) });
         return result;
       }
       const envelope =
@@ -180,28 +222,33 @@ export function route<A extends Auth, S extends z.ZodType | undefined = undefine
           ? { data: result.data, reference: result.reference, status: result.status, requestId }
           : { data: result ?? null, requestId };
       log.info("api", {
-        requestId,
         method: req.method,
         path,
         status: 200,
         ms: Date.now() - started,
         actorId,
+        ...(apiKeyId ? { apiKeyId } : {}),
         ...(result instanceof Financial ? { reference: result.reference, txStatus: result.status } : {}),
       });
-      recordRequest(Date.now() - started, 200);
-      return json(envelope, { headers: { "X-Request-Id": requestId } });
+      recordRequest(Date.now() - started, 200, path);
+      return json(envelope, { headers: traceHeaders });
     } catch (e) {
-      const path = new URL(req.url).pathname;
       if (e instanceof AppError) {
-        recordRequest(Date.now() - started, e.status);
-        log.warn("api", { requestId, method: req.method, path, status: e.status, code: e.code, ms: Date.now() - started, actorId });
-        return errorResponse(e, requestId, locale);
+        recordRequest(Date.now() - started, e.status, path);
+        log.warn("api", { method: req.method, path, status: e.status, errorCode: e.code, ms: Date.now() - started, actorId });
+        const res = errorResponse(e, requestId, locale);
+        for (const [k, v] of Object.entries(traceHeaders)) res.headers.set(k, v);
+        const retry = (e.details as { retryAfterSec?: number } | undefined)?.retryAfterSec;
+        if (e.code === "RATE_LIMITED" && retry) res.headers.set("Retry-After", String(retry));
+        return res;
       }
-      recordRequest(Date.now() - started, 500);
-      log.error("api", { requestId, method: req.method, path, status: 500, ms: Date.now() - started, actorId, error: e });
-      return errorResponse(new AppError("INTERNAL"), requestId, locale);
+      recordRequest(Date.now() - started, 500, path);
+      log.error("api", { method: req.method, path, status: 500, ms: Date.now() - started, actorId, error: e });
+      const res = errorResponse(new AppError("INTERNAL"), requestId, locale);
+      for (const [k, v] of Object.entries(traceHeaders)) res.headers.set(k, v);
+      return res;
     }
-  };
+  }
 }
 
 export function sessionCookie(token: string, expires: Date): string {

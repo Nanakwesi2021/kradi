@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 
 let devSecret: string | undefined;
 
@@ -17,6 +17,31 @@ function secret(): string {
 
 export function hmac(value: string): string {
   return createHmac("sha256", secret()).update(value).digest("base64url");
+}
+
+/**
+ * Encryption at rest for secrets the platform must use again later (a
+ * merchant's webhook signing secret): AES-256-GCM with a key derived from
+ * KREDI_SECRET. Format: v1.<iv>.<tag>.<ciphertext> (base64url). Rotating
+ * KREDI_SECRET makes stored values undecryptable: they must be re-issued.
+ */
+function atRestKey(): Buffer {
+  return Buffer.from(hkdfSync("sha256", secret(), "kredi", "kredi:at-rest:v1", 32));
+}
+
+export function encryptAtRest(plain: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", atRestKey(), iv);
+  const body = Buffer.concat([c.update(plain, "utf8"), c.final()]);
+  return ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), body.toString("base64url")].join(".");
+}
+
+export function decryptAtRest(sealed: string): string {
+  const [v, iv, tag, body] = sealed.split(".");
+  if (v !== "v1" || !iv || !tag || !body) throw new Error("Unsupported sealed value");
+  const d = createDecipheriv("aes-256-gcm", atRestKey(), Buffer.from(iv, "base64url"));
+  d.setAuthTag(Buffer.from(tag, "base64url"));
+  return Buffer.concat([d.update(Buffer.from(body, "base64url")), d.final()]).toString("utf8");
 }
 
 export function sha256(value: string): string {

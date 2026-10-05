@@ -4,6 +4,13 @@ import { auditLogs } from "../db/schema";
 
 export type AuditAction =
   | "auth.otp_requested"
+  | "integration.api_key_created"
+  | "integration.api_key_revoked"
+  | "integration.webhook_created"
+  | "integration.webhook_status_changed"
+  | "integration.webhook_delivery_retried"
+  | "admin.webhook_delivery_retried"
+  | "admin.integrity_run"
   | "auth.login"
   | "auth.login_failed"
   | "auth.logout"

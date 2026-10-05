@@ -1,4 +1,5 @@
 import "server-only";
+import { currentContext } from "./observability/context";
 
 /**
  * Structured JSON logs (one line per event) for request tracing. Errors keep
@@ -7,7 +8,7 @@ import "server-only";
  */
 type Level = "info" | "warn" | "error";
 
-const SENSITIVE_KEY_RE = /^(password|otp|code|token|secret|authorization|cookie|card|cvv|api_?key)/i;
+const SENSITIVE_KEY_RE = /^(password|otp|code|token|secret|authorization|cookie|card|cvv|api_?key|key_?hash|signature)/i;
 
 function redact(k: string, v: unknown): unknown {
   if (SENSITIVE_KEY_RE.test(k)) return "[REDACTED]";
@@ -27,7 +28,12 @@ function serialise(v: unknown): unknown {
 
 function write(level: Level, event: string, fields: Record<string, unknown>) {
   if (process.env.KREDI_DB === "memory" && level !== "error") return; // keep test output readable
-  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, redact(k, v)])) });
+  // Request context (request_id, trace_id, actor, shop) is attached to every line; explicit fields win.
+  const c = currentContext();
+  const ctx = c
+    ? { requestId: c.requestId, traceId: c.traceId, spanId: c.spanId, ...(c.actorId ? { actorId: c.actorId } : {}), ...(c.shopId ? { shopId: c.shopId } : {}), ...(c.organizationId ? { organizationId: c.organizationId } : {}) }
+    : {};
+  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...ctx, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, redact(k, v)])) });
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else process.stdout.write(`${line}\n`);

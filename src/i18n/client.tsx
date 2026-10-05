@@ -2,7 +2,10 @@
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { dirOf, type Locale } from "./config";
-import { translator, type TFn } from "./translate";
+import type { TFn } from "./translate";
+import type { Dictionary } from "./en";
+import { translatorFrom } from "./runtime";
+import { registerLocaleTranslator } from "./shared";
 
 interface I18n {
   locale: Locale;
@@ -12,8 +15,13 @@ interface I18n {
 
 const Ctx = createContext<I18n | null>(null);
 
-export function I18nProvider({ locale, children }: { locale: Locale; children: ReactNode }) {
-  const value = useMemo(() => ({ locale, dir: dirOf(locale), t: translator(locale) }), [locale]);
+/** `dict` is clientDictionary(locale), computed on the server: only this language reaches the browser. */
+export function I18nProvider({ locale, dict, children }: { locale: Locale; dict: Dictionary; children: ReactNode }) {
+  const value = useMemo(() => {
+    const t = translatorFrom(locale, dict);
+    registerLocaleTranslator(locale, t);
+    return { locale, dir: dirOf(locale), t };
+  }, [locale, dict]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

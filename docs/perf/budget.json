@@ -1,0 +1,4 @@
+{
+  "note": "Phase 16 performance budget (docs/PERFORMANCE_BUDGET.md). Bundle limits are enforced in CI by scripts/check-bundle.mjs; the rest are targets checked by the measurement scripts.",
+  "bundle": { "totalClientJsGzipKB": 380, "largestChunkGzipKB": 75 }
+}

@@ -2,6 +2,8 @@ import { ar } from "./ar";
 import { en, type Dictionary } from "./en";
 import { fr } from "./fr";
 import { DEFAULT_LOCALE, LOCALE_META, type Locale } from "./config";
+import { registerTranslator } from "./shared";
+export { translatorFrom } from "./runtime";
 
 const DICTS: Record<Locale, Dictionary> = { en, fr, ar };
 
@@ -61,3 +63,22 @@ export function translator(locale: Locale): TFn {
 }
 
 export const dictionaries = DICTS;
+
+/**
+ * The single dictionary a browser needs (Phase 16 §40): the requested language
+ * with English filled in for any missing or empty key, so the client applies
+ * the same fallback without downloading every language (all three cost
+ * ≈ 68 KB gzip on every page before this).
+ */
+export function clientDictionary(locale: Locale): Dictionary {
+  const merge = (primary: unknown, fallback: unknown): unknown => {
+    if (typeof fallback === "string") return typeof primary === "string" && primary.length > 0 ? primary : fallback;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(fallback as Record<string, unknown>)) out[k] = merge((primary as Record<string, unknown> | undefined)?.[k], (fallback as Record<string, unknown>)[k]);
+    return out;
+  };
+  return locale === DEFAULT_LOCALE ? DICTS[locale] : (merge(DICTS[locale], DICTS[DEFAULT_LOCALE]) as Dictionary);
+}
+
+// Server side: shared components (components/ui/Rows, LimitBar) translate through this.
+registerTranslator(translator);

@@ -145,7 +145,8 @@ export async function adminLookupReference(db: Db, actor: Actor, reference: stri
     .select({ action: auditLogs.action, actorUserId: auditLogs.actorUserId, requestId: auditLogs.requestId, metadata: auditLogs.metadata, createdAt: auditLogs.createdAt })
     .from(auditLogs)
     .where(sql`${auditLogs.entityId} = ${row.id} or ${auditLogs.metadata} ->> 'reference' = ${ref} or ${auditLogs.metadata} ->> 'originalReference' = ${ref}`)
-    .orderBy(asc(auditLogs.createdAt));
+    .orderBy(asc(auditLogs.createdAt))
+    .limit(500);
   await writeAudit(db, { shopId: row.shopId, actorUserId: actor.userId, action: "admin.lookup", entityType: "ledger_transaction", entityId: row.id, requestId: actor.requestId, metadata: { reference: ref } });
   return { transaction: tx, shopId: row.shopId, audit };
 }
@@ -162,7 +163,8 @@ export async function adminLookupOperation(db: Db, actor: Actor, shopId: string,
     .select({ action: auditLogs.action, metadata: auditLogs.metadata, requestId: auditLogs.requestId, createdAt: auditLogs.createdAt })
     .from(auditLogs)
     .where(and(eq(auditLogs.shopId, shopId), sql`${auditLogs.metadata} ->> 'operationId' = ${operationId}`))
-    .orderBy(asc(auditLogs.createdAt));
+    .orderBy(asc(auditLogs.createdAt))
+    .limit(500);
   await writeAudit(db, { shopId, actorUserId: actor.userId, action: "admin.lookup", entityType: "operation", entityId: operationId, requestId: actor.requestId });
   return { posted: posted ?? null, events };
 }

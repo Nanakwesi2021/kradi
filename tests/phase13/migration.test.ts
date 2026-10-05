@@ -27,8 +27,10 @@ async function prePhase13Db() {
   const dir = mkdtempSync(join(tmpdir(), "kredi-mig-"));
   cpSync("drizzle", dir, { recursive: true });
   const journalPath = join(dir, "meta/_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: { tag: string }[] };
-  journal.entries = journal.entries.filter((e) => !e.tag.startsWith("0013"));
+  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: { tag: string; idx: number }[] };
+  // Phase 12 schema: everything before 0013 (later migrations must not be pre-applied either,
+  // or the migrator — which compares timestamps — would skip 0013).
+  journal.entries = journal.entries.filter((e) => e.idx < 13);
   writeFileSync(journalPath, JSON.stringify(journal));
   const client = new PGlite();
   const db = drizzle(client, { schema }) as unknown as Db;

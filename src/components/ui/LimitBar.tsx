@@ -1,10 +1,10 @@
 import type { Locale } from "@/i18n/config";
-import { translator } from "@/i18n/translate";
+import { tFor } from "@/i18n/shared";
 import { formatMoney } from "@/lib/money";
 
 /** Credit used vs limit. Colour by threshold, always with "Disponible X / Limite Y" text. */
 export function LimitBar({ balanceMinor, limitMinor, locale }: { balanceMinor: number; limitMinor: number | null; locale: Locale }) {
-  const t = translator(locale);
+  const t = tFor(locale);
   if (limitMinor === null) return <p className="cap" style={{ margin: 0 }}>{t("limit.unlimited")}</p>;
   // Integer percentage, clamped for display only.
   const pct = limitMinor === 0 ? 100 : Math.min(100, Math.max(0, Math.floor((balanceMinor * 100) / limitMinor)));

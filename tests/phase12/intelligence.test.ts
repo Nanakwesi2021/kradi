@@ -58,11 +58,15 @@ describe("merchant insights and daily summary (§5–§7, §53)", () => {
     await db.execute(sql`update customer_accounts set created_at = now() - interval '40 days' where shop_id = ${ctx.shop.id}`);
     await db.insert(syncOperations).values({ shopId: ctx.shop.id, userId: ctx.userId, operationId: op(), kind: "credit", payloadHash: "x", status: "rejected", errorCode: "CREDIT_LIMIT_EXCEEDED", protocolVersion: 2 });
     await db.insert(notifications).values({ shopId: ctx.shop.id, recipientPhone: "+212600000001", template: "receipt", payload: {}, status: "failed" });
-    const all = await merchantInsights(db, ctx);
+    // Midday in Casablanca: reminder candidates are (correctly) withheld during quiet hours 21:00–09:00,
+    // so a wall-clock `now` made this test fail every evening (found in Phase 16).
+    const midday = new Date();
+    midday.setUTCHours(11, 0, 0, 0);
+    const all = await merchantInsights(db, ctx, midday);
     expect(all!.items.map((i) => i.kind)).toEqual(["sync_refused", "overdue_customers", "failed_messages", "reminder_candidates"]);
     expect(all!.items.find((i) => i.kind === "overdue_customers")!.vars).toEqual({ n: 3, days: 30, minor: 15_000 });
     await db.insert(platformSettings).values({ key: "insights_max_visible", value: 2, updatedBy: ctx.userId });
-    const capped = await merchantInsights(db, ctx);
+    const capped = await merchantInsights(db, ctx, midday);
     expect(capped!.items).toHaveLength(2);
     expect(capped!.total).toBe(4);
     expect(JSON.stringify(all)).not.toMatch(/score|risk|bad|trust|borrower/i);

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.16.0 — Phase 16: reliability, observability, performance and scale readiness (includes the Phase 14 repair)
+
+Report: [docs/PHASE_16_SCALE_READINESS_REPORT.md](docs/PHASE_16_SCALE_READINESS_REPORT.md). Decision: **NO-GO** for production scale until the operational P1s are closed (no environment, monitoring, on-call, scheduler, SMS provider, managed backups).
+
+### Phase 14 repaired
+- Migration 0014 rewritten (additive; the draft re-created Phase 9–13 objects and would have been silently skipped on existing databases).
+- API keys: one shop per key, scopes, manager role at most, `/api/v1` only, creator must remain an owner, per-key and per-shop rate limits.
+- Webhooks: per-endpoint sealed secret and timestamped HMAC signature, SSRF guard, delivery outside transactions with leases, backoff + jitter, dead letter, retry/replay, per-endpoint fairness, allow-listed payload.
+- Developers screens translated (fr/ar/en) and moved to audited API routes.
+
+### Reliability
+- Request/trace ids (W3C `traceparent`) in every log line, event, webhook and job; `errorCode` no longer redacted.
+- `/api/health/live`, `/api/health/ready`; deep health adds webhooks, jobs, integrity, circuits; `/api/admin/reliability`.
+- DB-backed fixed-window rate limits (all instances share them).
+- Circuit breakers + timeouts on SMS, payments, AI and webhooks.
+- Job runner (`job_runs`, no overlap, crash recovery) and `/api/internal/jobs/{job}`.
+- Poison domain events isolated per savepoint and dead-lettered after 5 attempts.
+- Set-based data-integrity monitor (`integrity_findings`, `INT-…` references, never repairs).
+- DB pool bounds: pool size, connection timeout, statement and idle-in-transaction timeouts.
+- `scripts/migrate.ts` (reviewed runner), `scripts/dr-drill.sh`, `scripts/http-journeys.mjs`, `scripts/check-bundle.mjs`, `.github/workflows/ci.yml`.
+
+### Performance
+- Each browser receives only its own language's dictionary: −68 KB gzip JS per page.
+- New indexes: audit-log reference/operation lookups, event dispatch queue (26.6 → 0.32 ms).
+- Measured on PostgreSQL 16 with 2M ledger rows: see docs/perf/phase16-*.json.
+
 ## 0.13.0 — Phase 13: organizations, regions, multi-shop and scale readiness
 
 Report: [docs/PHASE_13_SCALE_READINESS_REPORT.md](docs/PHASE_13_SCALE_READINESS_REPORT.md).

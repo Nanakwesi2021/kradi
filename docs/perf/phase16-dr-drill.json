@@ -1,0 +1,36 @@
+{
+  "measuredAt": "2026-10-05T22:18:41Z",
+  "engine": "PostgreSQL 16.15 local (Unix socket), laptop",
+  "method": "pg_dump -Fc / pg_restore -j 4 (scripts/dr-drill.sh)",
+  "timing": {
+    "dumpSeconds": 20,
+    "restoreSeconds": 40,
+    "dumpBytes": 189776951
+  },
+  "source": {
+    "shops": 1000,
+    "accounts": 100000,
+    "ledger_rows": 2012839,
+    "outstanding_minor": "202998250",
+    "ledger_effect_minor": "202998250",
+    "ledger_digest": "6741c31d7a541acbd9c98fed6870a5f7",
+    "audit_rows": 13282,
+    "migrations": 16
+  },
+  "restored": {
+    "shops": 1000,
+    "accounts": 100000,
+    "ledger_rows": 2012839,
+    "outstanding_minor": "202998250",
+    "ledger_effect_minor": "202998250",
+    "ledger_digest": "6741c31d7a541acbd9c98fed6870a5f7",
+    "audit_rows": 13282,
+    "migrations": 16
+  },
+  "fingerprintIdentical": true,
+  "restoredIntegrityFullRun": {
+    "ms": 14463,
+    "newFindings": 0
+  },
+  "notMeasured": "Managed PITR restore, cross-region copy, restore of WAL to a point in time"
+}

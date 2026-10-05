@@ -1,5 +1,8 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { enqueueWebhooksForEvent } from "../webhooks/engine";
+import { CircuitOpenError, withBreaker } from "../resilience/breaker";
+import { withTimeout } from "../resilience/timeout";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { DEFAULT_LOCALE, type Locale } from "@/i18n/config";
 import { formatMoney } from "@/lib/money";
 import { formatWhen } from "@/lib/dates";
@@ -43,6 +46,7 @@ export type NotificationTemplate =
 export type NotificationStatus = "queued" | "processing" | "retrying" | "sent" | "delivered" | "failed" | "skipped";
 
 export const MAX_ATTEMPTS = 5;
+const PROVIDER_TIMEOUT_MS = 15_000;
 /** Lease while a worker is sending, so a crashed worker's rows come back (at-least-once). */
 const LEASE_MS = 5 * 60_000;
 const backoffMs = (attempt: number) => Math.min(30_000 * 2 ** (attempt - 1), 30 * 60_000);
@@ -211,42 +215,66 @@ async function messageFor(db: Executor, e: EventRow) {
  * with FOR UPDATE SKIP LOCKED and marked published in the same transaction
  * as its message, so two workers never produce two messages for one event.
  */
-export async function dispatchDomainEvents(db: Db, limit = 100): Promise<{ events: number; queued: number; skipped: number }> {
+export const MAX_DISPATCH_ATTEMPTS = 5;
+
+export async function dispatchDomainEvents(db: Db, limit = 100): Promise<{ events: number; queued: number; skipped: number; failed: number }> {
   return db.transaction(async (tx) => {
     const events = await tx
       .select()
       .from(domainEvents)
-      .where(isNull(domainEvents.publishedAt))
+      // Events that failed MAX_DISPATCH_ATTEMPTS times are dead-lettered (kept, visible on health), never retried forever.
+      .where(and(isNull(domainEvents.publishedAt), lt(domainEvents.dispatchAttempts, MAX_DISPATCH_ATTEMPTS)))
       .orderBy(asc(domainEvents.createdAt))
       .limit(limit)
       .for("update", { skipLocked: true });
     let queued = 0;
     let skipped = 0;
+    let failed = 0;
     for (const e of events) {
-      if ((NOTIFYING_EVENTS as readonly string[]).includes(e.type)) {
-        const m = await messageFor(tx, e);
-        if (m) {
-          const optedOut = m.r.smsOptOut;
-          await enqueueNotification(tx, {
-            shopId: e.shopId,
-            recipientPhone: m.r.phone,
-            template: m.template,
-            locale: m.locale,
-            channel: m.channel,
-            payload: m.payload,
-            eventId: e.id,
-            accountId: m.accountId,
-            transactionId: m.transactionId,
-            status: optedOut ? "skipped" : "queued",
-            lastError: optedOut ? "opted_out" : undefined,
-          });
-          if (optedOut) skipped++;
-          else queued++;
-        }
+      // Each event in its own savepoint (Phase 16 §20): one poison event can no longer roll back
+      // the whole batch run after run and block every message behind it.
+      try {
+        const r = await tx.transaction(async (sp) => {
+          let q = 0;
+          let k = 0;
+          if ((NOTIFYING_EVENTS as readonly string[]).includes(e.type)) {
+            const m = await messageFor(sp, e);
+            if (m) {
+              const optedOut = m.r.smsOptOut;
+              await enqueueNotification(sp, {
+                shopId: e.shopId,
+                recipientPhone: m.r.phone,
+                template: m.template,
+                locale: m.locale,
+                channel: m.channel,
+                payload: m.payload,
+                eventId: e.id,
+                accountId: m.accountId,
+                transactionId: m.transactionId,
+                status: optedOut ? "skipped" : "queued",
+                lastError: optedOut ? "opted_out" : undefined,
+              });
+              if (optedOut) k++;
+              else q++;
+            }
+          }
+          await enqueueWebhooksForEvent(sp, e);
+          await sp.update(domainEvents).set({ publishedAt: new Date() }).where(eq(domainEvents.id, e.id));
+          return { q, k };
+        });
+        queued += r.q;
+        skipped += r.k;
+      } catch (error) {
+        failed++;
+        const attempts = e.dispatchAttempts + 1;
+        await tx
+          .update(domainEvents)
+          .set({ dispatchAttempts: attempts, dispatchError: (error instanceof Error ? error.message : "dispatch_failed").slice(0, 200) })
+          .where(eq(domainEvents.id, e.id));
+        (attempts >= MAX_DISPATCH_ATTEMPTS ? log.error : log.warn)("event.dispatch_failed", { eventId: e.id, type: e.type, attempts, deadLetter: attempts >= MAX_DISPATCH_ATTEMPTS, error });
       }
-      await tx.update(domainEvents).set({ publishedAt: new Date() }).where(eq(domainEvents.id, e.id));
     }
-    return { events: events.length, queued, skipped };
+    return { events: events.length, queued, skipped, failed };
   });
 }
 
@@ -364,7 +392,10 @@ export async function deliverQueuedNotifications(
       const parts = messageTemplate(n.template, n.locale, n.payload as Record<string, unknown>);
       const body = renderMessage(n.template, n.locale, n.payload as Record<string, unknown>);
       const subject = n.channel === "email" ? renderTemplate(n.locale, "emailSubject", { shopName: parts[0]?.vars.shopName || "KREDI" }) : undefined;
-      const { providerReference } = await adapter.send(db, { to, body, subject, idempotencyKey: `${n.id}:${n.attempts}` });
+      // Breaker per channel/provider + hard timeout: a hanging provider cannot hold the worker (Phase 16 §23–24).
+      const { providerReference } = await withBreaker(`notify:${n.channel}:${adapter.provider}`, () =>
+        withTimeout(adapter.send(db, { to, body, subject, idempotencyKey: `${n.id}:${n.attempts}` }), PROVIDER_TIMEOUT_MS, "provider_timeout"),
+      );
       await db.insert(notificationAttempts).values({
         notificationId: n.id,
         attemptNo: n.attempts,
@@ -381,7 +412,9 @@ export async function deliverQueuedNotifications(
       await track(db, "notification_sent", { shop: n.shopId ? { id: n.shopId } : undefined }, { template: n.template, attempts: n.attempts, channel: n.channel });
     } catch (e) {
       const final = n.attempts >= MAX_ATTEMPTS;
-      const error = (e instanceof Error ? e.message : "send_failed").slice(0, 200);
+      // An open circuit counts as an attempt (not sent, provider known down): retries stay bounded
+      // and the message ends FAILED (manually retryable) instead of waiting forever.
+      const error = (e instanceof CircuitOpenError ? "circuit_open" : e instanceof Error ? e.message : "send_failed").slice(0, 200);
       await db
         .insert(notificationAttempts)
         .values({ notificationId: n.id, attemptNo: n.attempts, channel: n.channel, provider: adapter.provider, status: "failed", error, startedAt, finishedAt: new Date() })

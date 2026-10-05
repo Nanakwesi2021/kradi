@@ -5,7 +5,11 @@ import { domainEvents, exportJobs, notifications, payments, paymentWebhooks, syn
 import type { Actor } from "../auth/context";
 import { getPaymentProvider } from "@/integrations/payments/provider";
 import { configuredChannels } from "@/integrations/messaging/channels";
-import { requestStats } from "../metrics";
+import { counter, requestStats, routeStats } from "../metrics";
+import { breakerStates } from "../resilience/breaker";
+import { deliveryStats } from "../webhooks/engine";
+import { integritySummary } from "../integrity/checks";
+import { jobHealth } from "../jobs/runner";
 import { requireAdminPermission } from "./core";
 import { getSetting } from "./settings";
 
@@ -77,6 +81,17 @@ export async function platformHealth(db: Db, actor: Actor) {
   const [x] = await db.select({ exports: sql<number>`count(*)::int` }).from(exportJobs).where(and(inArray(exportJobs.status, ["requested", "processing"]), lt(exportJobs.createdAt, new Date(Date.now() - 10 * 60_000))));
   const queueStatus: HealthStatus = q!.events >= 100 || n!.backlog >= 200 ? "CRITICAL" : q!.events > 0 || x!.exports > 0 || n!.backlog >= 50 ? "WARNING" : "HEALTHY";
 
+  // Phase 16: outbound webhooks, scheduled jobs, data integrity, provider circuits.
+  const wh = await deliveryStats(db);
+  const webhookStatus: HealthStatus = wh.overdue >= 100 ? "CRITICAL" : wh.overdue > 0 || wh.dead > 0 ? "WARNING" : "HEALTHY";
+  const jobs = await jobHealth(db);
+  const cronConfigured = Boolean(process.env.KREDI_CRON_SECRET);
+  const jobsStatus: HealthStatus = !cronConfigured ? "NOT_CONFIGURED" : jobs.some((j) => j.stale && (j.job === "notifications" || j.job === "integrity")) ? "CRITICAL" : jobs.some((j) => j.stale || j.lastStatus === "failed") ? "WARNING" : "HEALTHY";
+  const integrity = await integritySummary(db);
+  const integrityStatus: HealthStatus = (integrity.open.critical ?? 0) > 0 ? "CRITICAL" : (integrity.open.high ?? 0) > 0 ? "WARNING" : (integrity.open.medium ?? 0) > 0 ? "DEGRADED" : "HEALTHY";
+  const breakers = breakerStates();
+  const breakerStatus: HealthStatus = breakers.some((b) => b.state === "open") ? "WARNING" : breakers.some((b) => b.state === "half_open") ? "DEGRADED" : "HEALTHY";
+
   const services = [
     { service: "api", status: apiStatus, signals: { requests5m: api.requests, errorRatePct: api.errorRate, p50Ms: api.p50Ms, p95Ms: api.p95Ms, sinceStartMs: api.sinceStartMs } },
     { service: "database", status: dbStatus, signals: { pingMs: dbMs } },
@@ -84,7 +99,11 @@ export async function platformHealth(db: Db, actor: Actor) {
     { service: "notifications", status: noteStatus, signals: { channels, sent1h: n!.ok, failed1h: n!.failed, backlog: n!.backlog } },
     { service: "sync", status: syncStatus, signals: { received1h: s!.received, rejected1h: s!.rejected, devicesLargeQueue: d!.large, devicesOldPending: d!.old, pendingReported: d!.pending } },
     { service: "queues", status: queueStatus, signals: { unpublishedEvents: q!.events, staleExports: x!.exports, notificationBacklog: n!.backlog } },
+    { service: "webhooks", status: webhookStatus, signals: { pending: wh.pending, overdue: wh.overdue, delivered24h: wh.delivered, dead: wh.dead, retried24h: wh.retried, p95DeliveryMs: wh.p95DeliveryMs } },
+    { service: "jobs", status: jobsStatus, signals: { cronConfigured, jobs } },
+    { service: "integrity", status: integrityStatus, signals: { open: integrity.open, recent: integrity.recent.slice(0, 10) } },
+    { service: "providers", status: breakerStatus, signals: { circuits: breakers, openRejections: counter("circuit_open_rejections") } },
   ] as const;
-  return { overall: worst(services.map((x) => x.status)), services, checkedAt: new Date().toISOString() };
+  return { overall: worst(services.map((x) => x.status)), services, routes: routeStats(), checkedAt: new Date().toISOString() };
 }
 

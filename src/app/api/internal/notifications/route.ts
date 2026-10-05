@@ -1,7 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { getDb } from "@/server/db/client";
-import { processNotifications } from "@/server/domain/notifications";
-import { expireStalePayments } from "@/server/domain/payments";
+import { runNamedJob } from "@/server/jobs";
 
 /**
  * Scheduler entry point (cron every minute in production): expires stale
@@ -16,8 +15,6 @@ export async function POST(req: Request) {
   const want = Buffer.from(secret);
   if (given.length !== want.length || !timingSafeEqual(given, want)) return Response.json({ error: { code: "FORBIDDEN" } }, { status: 403 });
   const db = await getDb();
-  // Payments first: expiring or confirming them emits events the notification step then sends.
-  const payments = await expireStalePayments(db);
-  const result = { payments, ...(await processNotifications(db)) };
-  return Response.json({ data: result }, { headers: { "Cache-Control": "no-store" } });
+  const out = await runNamedJob(db, "notifications");
+  return Response.json({ data: out }, { status: out.status === "failed" ? 500 : 200, headers: { "Cache-Control": "no-store" } });
 }

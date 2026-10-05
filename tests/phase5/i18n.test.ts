@@ -36,7 +36,7 @@ describe("language completeness (§49–50, §71)", () => {
   it("Arabic strings are Arabic (no untranslated French or English left behind)", () => {
     const ar = leaves(dictionaries.ar);
     // Brand names, channel names and codes may stay Latin.
-    const allowed = new Set(["brand.name", "receipt.whatsapp", "receipt.sms", "cust.channelSms"]);
+    const allowed = new Set(["dev.urlPh", "brand.name", "receipt.whatsapp", "receipt.sms", "cust.channelSms"]);
     const latinOnly = [...ar].filter(([k, v]) => !allowed.has(k) && v.replace(/\{\w+\}/g, "").trim() !== "" && !/[\u0600-\u06FF]/.test(v));
     expect(latinOnly).toEqual([]);
   });

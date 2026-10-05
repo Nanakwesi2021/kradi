@@ -1,4 +1,5 @@
 import "server-only";
+import { withBreaker } from "@/server/resilience/breaker";
 import { AI_MODELS, MODEL_PRICE_MICROS_PER_MTOK, type AiModel } from "./catalog";
 
 /**
@@ -34,11 +35,16 @@ class AnthropicAdapter implements ModelAdapter {
     private readonly apiKey: string,
   ) {}
   async complete(req: ModelRequest): Promise<ModelResponse> {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: this.model, max_tokens: req.maxTokens, system: req.system, messages: [{ role: "user", content: req.user }] }),
-      signal: AbortSignal.timeout(req.timeoutMs),
+    // Circuit breaker: an AI outage fails fast and the assistant falls back to deterministic answers.
+    const res = await withBreaker(`ai:${this.provider}`, async () => {
+      const r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model: this.model, max_tokens: req.maxTokens, system: req.system, messages: [{ role: "user", content: req.user }] }),
+        signal: AbortSignal.timeout(req.timeoutMs),
+      });
+      if (!r.ok && (r.status >= 500 || r.status === 429)) throw new Error(`model_http_${r.status}`);
+      return r;
     });
     if (!res.ok) throw new Error(`model_http_${res.status}`);
     const body = (await res.json()) as { content?: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };

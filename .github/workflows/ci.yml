@@ -1,0 +1,45 @@
+# Phase 16 §74: every change is type-checked, linted, tested, built and held to
+# the bundle budget; the PostgreSQL load/concurrency suite runs nightly on a
+# disposable database (never production).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 2 * * *"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx eslint .
+      - run: npx vitest run
+      - run: npx next build
+      - run: node scripts/check-bundle.mjs
+  postgres:
+    if: github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'pg-load')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      pg:
+        image: postgres:16
+        env: { POSTGRES_USER: kredi, POSTGRES_PASSWORD: kredi, POSTGRES_DB: kredi_load }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://kredi:kredi@localhost:5432/kredi_load
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: node scripts/migrate.ts --apply
+      - run: PG_LOAD=1 KREDI_DB_POOL_MAX=20 npx vitest run tests/phase16/pg.load.test.ts
+      - uses: actions/upload-artifact@v4
+        with: { name: phase16-postgres, path: docs/perf/phase16-postgres.json }

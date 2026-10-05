@@ -75,6 +75,7 @@ export default async function More() {
           {can(ctx.role, "staff.manage") ? <Item href="/m/more/team" icon="users" title={t("more.team")} /> : null}
           {can(ctx.role, "shop.settings") ? <Item href="/m/more/rules" icon="sliders" title={t("more.creditRules")} /> : null}
           {can(ctx.role, "shop.settings") ? <Item href="/m/more/reminders" icon="bell" title={t("intel.remTitle")} sub={t("intel.remMoreHelp")} /> : null}
+          {can(ctx.role, "integrations.manage") ? <Item href="/m/more/developers" icon="cloud" title={t("dev.title")} sub={t("dev.moreSub")} /> : null}
           {assistant ? <Item href="/m/assistant" icon="help" title={t("assistant.title")} sub={t("assistant.moreHelp")} /> : null}
           <Item href="/m/more/payments" icon="card" title={t("more.payments")} />
           <Item href="/m/sync" icon="cloud" title={t("more.sync")} />

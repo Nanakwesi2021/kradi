@@ -23,6 +23,8 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -625,10 +627,23 @@ export const domainEvents = pgTable(
     aggregateType: text("aggregate_type").notNull(),
     aggregateId: uuid("aggregate_id").notNull(),
     payload: jsonb("payload").notNull(),
+    /** Payload schema version (Phase 16 §28). */
+    version: smallint("version").notNull().default(1),
+    /** Request that produced the event (request id) and its W3C trace id. */
+    correlationId: text("correlation_id"),
+    traceId: text("trace_id"),
+    /** Failed dispatch attempts; at MAX_DISPATCH_ATTEMPTS the event is a dead letter (published_at stays null). */
+    dispatchAttempts: integer("dispatch_attempts").notNull().default(0),
+    dispatchError: text("dispatch_error"),
     createdAt: createdAt(),
     publishedAt: timestamp("published_at", { withTimezone: true }),
   },
-  (t) => [index("events_unpublished_idx").on(t.publishedAt, t.createdAt), index("events_aggregate_idx").on(t.aggregateId)],
+  (t) => [
+    index("events_unpublished_idx").on(t.publishedAt, t.createdAt),
+    index("events_aggregate_idx").on(t.aggregateId),
+    // Phase 16: the dispatcher's queue scan (measured 26 ms sort over a 25k backlog without it).
+    index("events_dispatch_queue_idx").on(t.createdAt).where(sql`published_at is null`),
+  ],
 );
 
 /**
@@ -775,6 +790,10 @@ export const auditLogs = pgTable(
     index("audit_actor_created_idx").on(t.actorUserId, t.createdAt),
     index("audit_entity_idx").on(t.entityId),
     index("audit_request_idx").on(t.requestId),
+    // Phase 16: reference / operation lookups (admin) without a sequential scan of the whole log.
+    index("audit_meta_reference_idx").on(sql`(${t.metadata} ->> 'reference')`),
+    index("audit_meta_original_reference_idx").on(sql`(${t.metadata} ->> 'originalReference')`),
+    index("audit_shop_meta_operation_idx").on(t.shopId, sql`(${t.metadata} ->> 'operationId')`),
   ],
 );
 
@@ -1584,4 +1603,187 @@ export const invitations = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("invitations_merchant_status_idx").on(t.merchantId, t.status)],
+);
+
+// ---------------------------------------------------------------- platform (Phase 14)
+
+export const apiKeyStatusEnum = pgEnum("api_key_status", ["active", "revoked", "expired"]);
+
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    /** A key acts inside exactly one shop (tenant scope); never "the first shop of the merchant". */
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    name: text("name").notNull(),
+    keyPrefix: text("key_prefix").notNull(),
+    keyHash: text("key_hash").notNull().unique(),
+    scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+    status: apiKeyStatusEnum("status").notNull().default("active"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("api_keys_merchant_idx").on(t.merchantId, t.status), index("api_keys_shop_idx").on(t.shopId, t.status)],
+);
+
+export const partnerApps = pgTable(
+  "partner_apps",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    description: text("description"),
+    clientId: text("client_id").notNull().unique(),
+    clientSecretHash: text("client_secret_hash").notNull(),
+    scopes: jsonb("scopes").notNull().default([]),
+    status: recordStatusEnum("status").notNull().default("active"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+);
+
+export const merchantPartnerInstallations = pgTable(
+  "merchant_partner_installations",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    partnerAppId: uuid("partner_app_id").notNull().references(() => partnerApps.id),
+    status: recordStatusEnum("status").notNull().default("active"),
+    installedBy: uuid("installed_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("merchant_partner_installations_uq").on(t.merchantId, t.partnerAppId),
+  ],
+);
+
+export const webhookStatusEnum = pgEnum("webhook_status", ["active", "disabled", "failing"]);
+
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    /** Events of this shop only are delivered (tenant scope). */
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    partnerAppId: uuid("partner_app_id").references(() => partnerApps.id),
+    url: text("url").notNull(),
+    /** AES-256-GCM sealed signing secret (encryptAtRest); the plain secret is shown once at creation. */
+    secretCiphertext: text("secret_ciphertext").notNull(),
+    events: jsonb("events").$type<string[]>().notNull().default([]),
+    status: webhookStatusEnum("status").notNull().default("active"),
+    /** Consecutive failed attempts; reset on success. Drives the per-endpoint circuit breaker. */
+    failureCount: integer("failure_count").notNull().default(0),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("webhooks_merchant_idx").on(t.merchantId, t.status), index("webhooks_shop_idx").on(t.shopId, t.status)],
+);
+
+/** pending → delivered | dead (dead letter, reviewable, manually retryable). */
+export const webhookDeliveryStatusEnum = pgEnum("webhook_delivery_status", ["pending", "delivered", "dead"]);
+
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: id(),
+    webhookId: uuid("webhook_id").notNull().references(() => webhooks.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    eventId: uuid("event_id").notNull().references(() => domainEvents.id),
+    eventType: text("event_type").notNull(),
+    status: webhookDeliveryStatusEnum("status").notNull().default("pending"),
+    requestPayload: jsonb("request_payload").notNull(),
+    responseStatus: integer("response_status"),
+    lastError: text("last_error"),
+    attempts: integer("attempts").notNull().default(0),
+    /** Due time; while an attempt is in flight it is the lease expiry (crash → retried after it). */
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Operator/merchant replay of an earlier delivery: same event id, new delivery id. */
+    replayOf: uuid("replay_of"),
+    traceId: text("trace_id"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("webhook_deliveries_due_idx").on(t.status, t.nextAttemptAt),
+    index("webhook_deliveries_webhook_idx").on(t.webhookId, t.createdAt),
+    index("webhook_deliveries_shop_idx").on(t.shopId, t.status, t.createdAt),
+    uniqueIndex("webhook_deliveries_event_uq").on(t.webhookId, t.eventId).where(sql`replay_of is null`),
+  ],
+);
+
+// ---------------------------------------------------------------- reliability (Phase 16)
+
+/** Fixed-window rate-limit counters shared by every application instance (resilience/rate-limit.ts). */
+export const rateLimitCounters = pgTable(
+  "rate_limit_counters",
+  {
+    bucket: text("bucket").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ name: "rate_limit_counters_pk", columns: [t.bucket, t.windowStart] }), index("rate_limit_counters_window_idx").on(t.windowStart)],
+);
+
+/**
+ * Every scheduled job run (Phase 16 §21): id, job, status, timings, result,
+ * failure reason. Health reads the latest run per job to detect a stopped
+ * scheduler; at most one run of a job at a time (advisory lock).
+ */
+export const jobRuns = pgTable(
+  "job_runs",
+  {
+    id: id(),
+    job: text("job").notNull(),
+    status: text("status").notNull().default("running"), // running | succeeded | failed | skipped
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    timeoutAt: timestamp("timeout_at", { withTimezone: true }).notNull(),
+    result: jsonb("result"),
+    error: text("error"),
+    traceId: text("trace_id"),
+  },
+  (t) => [
+    index("job_runs_job_started_idx").on(t.job, t.startedAt),
+    uniqueIndex("job_runs_running_uq").on(t.job).where(sql`status = 'running'`),
+    check("job_runs_status_chk", sql`${t.status} in ('running','succeeded','failed','skipped')`),
+  ],
+);
+
+/**
+ * Data integrity monitoring (Phase 16 §65–§67). One open finding per
+ * (check, entity); re-detection updates last_seen_at. Findings are never
+ * "fixed" by the platform: a person investigates and resolves them.
+ */
+export const integrityFindings = pgTable(
+  "integrity_findings",
+  {
+    id: id(),
+    reference: text("reference").notNull().unique(), // INT-XXXXXXXX
+    check: text("check").notNull(),
+    severity: text("severity").notNull(), // critical | high | medium | low
+    shopId: uuid("shop_id").references(() => shops.id),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    detail: jsonb("detail").notNull().default({}),
+    status: text("status").notNull().default("open"), // open | acknowledged | resolved
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: uuid("resolved_by").references(() => users.id),
+    resolution: text("resolution"),
+  },
+  (t) => [
+    uniqueIndex("integrity_findings_open_uq").on(t.check, t.entityId).where(sql`status <> 'resolved'`),
+    index("integrity_findings_status_idx").on(t.status, t.severity, t.lastSeenAt),
+    check("integrity_findings_severity_chk", sql`${t.severity} in ('critical','high','medium','low')`),
+    check("integrity_findings_status_chk", sql`${t.status} in ('open','acknowledged','resolved')`),
+  ],
 );

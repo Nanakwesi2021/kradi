@@ -32,7 +32,7 @@ const holder: Holder = (g.__kredi ??= {});
 async function create(): Promise<Db> {
   const url = process.env.DATABASE_URL;
   if (url) {
-    return drizzlePg(new Pool({ connectionString: url, max: 10 }), { schema }) as unknown as Db;
+    return drizzlePg(createPool(url), { schema }) as unknown as Db;
   }
   if (process.env.NODE_ENV === "production") {
     throw new Error("DATABASE_URL is required in production; embedded PGlite is for development only.");
@@ -48,6 +48,30 @@ async function create(): Promise<Db> {
   const db = drizzlePglite(client, { schema });
   await migratePglite(db, { migrationsFolder: MIGRATIONS });
   return db as unknown as Db;
+}
+
+/**
+ * PostgreSQL pool (Phase 16 §11, §24). Every bound is explicit:
+ * - max connections per instance (KREDI_DB_POOL_MAX, default 10): instances × max
+ *   must stay below the server's max_connections (or go through PgBouncer);
+ * - waiting for a free connection fails after 5 s instead of queueing forever;
+ * - statement_timeout 15 s and idle_in_transaction_session_timeout 30 s on the
+ *   server side, so no request or crashed worker can hold locks indefinitely
+ *   (row locks on customer_accounts serialise money on one account).
+ */
+function createPool(url: string): Pool {
+  const pool = new Pool({
+    connectionString: url,
+    max: Number(process.env.KREDI_DB_POOL_MAX ?? 10),
+    connectionTimeoutMillis: 5_000,
+    idleTimeoutMillis: 30_000,
+    application_name: "kredi",
+    statement_timeout: Number(process.env.KREDI_DB_STATEMENT_TIMEOUT_MS ?? 15_000),
+    idle_in_transaction_session_timeout: 30_000,
+  });
+  // An idle client losing its connection must not crash the process.
+  pool.on("error", () => {});
+  return pool;
 }
 
 export function getDb(): Promise<Db> {

@@ -31,7 +31,8 @@ export type Permission =
   | "qr.scan"
   | "payment.refund"
   | "staff.manage"
-  | "shop.settings";
+  | "shop.settings"
+  | "integrations.manage";
 
 const STAFF: Permission[] = [
   "sale.create",
@@ -43,7 +44,7 @@ const STAFF: Permission[] = [
   "qr.scan",
 ];
 const MANAGER: Permission[] = [...STAFF, "customer.update", "credit.overLimit", "limit.change", "tx.reverse", "totals.read", "reports.read"];
-const OWNER: Permission[] = [...MANAGER, "payment.refund", "staff.manage", "shop.settings"];
+const OWNER: Permission[] = [...MANAGER, "payment.refund", "staff.manage", "shop.settings", "integrations.manage"];
 
 const MATRIX: Record<StaffRole, ReadonlySet<Permission>> = {
   staff: new Set(STAFF),

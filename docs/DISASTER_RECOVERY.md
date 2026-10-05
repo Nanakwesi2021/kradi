@@ -73,6 +73,12 @@ npm run reconcile -- --all-shops
    - Outbox rows are tagged with `status = "failed"` with exponential backoff retries up to 5 attempts.
    - Web receipt tokens (`/r/[token]`) remain fully accessible in the customer portal.
 
+### 3.5 Scenario E: Server State Rolled Back (Offline Sync Reconciliation)
+1. **Impact**: After a PITR restore, the server's database is older than what merchant devices believe it to be.
+2. **Protection**:
+   - Because sync operations are idempotent, devices will naturally re-submit their pending queues once they reconnect.
+   - The server processes these operations as new, safely restoring the missing ledger transactions without duplication or conflict.
+
 ---
 
 ## 4. Rollback Strategy (§56)

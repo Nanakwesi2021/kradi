@@ -1,0 +1,214 @@
+{
+  "measuredAt": "2026-10-05T22:31:06.056Z",
+  "base": "http://localhost:3210",
+  "runsPerStep": 30,
+  "environment": "next start (production build) + PostgreSQL 16 local, same laptop as client; no CDN, no TLS, no network latency",
+  "steps": [
+    {
+      "who": "merchant",
+      "step": "GET /login (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 10.4,
+      "ttfbP95": 17,
+      "totalP50": 14,
+      "totalP95": 23.1,
+      "jsFiles": 10,
+      "jsRawKB": 599,
+      "jsGzipKB": 188,
+      "cssGzipKB": 5,
+      "htmlKB": 92
+    },
+    {
+      "who": "merchant",
+      "step": "GET /m dashboard (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 12.3,
+      "ttfbP95": 16.4,
+      "totalP50": 29.5,
+      "totalP95": 39.6,
+      "jsFiles": 11,
+      "jsRawKB": 614,
+      "jsGzipKB": 193,
+      "cssGzipKB": 5,
+      "htmlKB": 116
+    },
+    {
+      "who": "merchant",
+      "step": "GET /m/carnet customers (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 11.6,
+      "ttfbP95": 12.7,
+      "totalP50": 26.3,
+      "totalP95": 36.1,
+      "jsFiles": 11,
+      "jsRawKB": 614,
+      "jsGzipKB": 193,
+      "cssGzipKB": 5,
+      "htmlKB": 118
+    },
+    {
+      "who": "merchant",
+      "step": "GET /m/customers/:id (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 11.5,
+      "ttfbP95": 12.9,
+      "totalP50": 18.9,
+      "totalP95": 25.3,
+      "jsFiles": 11,
+      "jsRawKB": 619,
+      "jsGzipKB": 194,
+      "cssGzipKB": 5,
+      "htmlKB": 114
+    },
+    {
+      "who": "merchant",
+      "step": "GET /api/customers?q= (search)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 5.5,
+      "ttfbP95": 6.6,
+      "totalP50": 5.6,
+      "totalP95": 6.8
+    },
+    {
+      "who": "merchant",
+      "step": "POST credit",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 34.5,
+      "ttfbP95": 58,
+      "totalP50": 34.6,
+      "totalP95": 58.2
+    },
+    {
+      "who": "merchant",
+      "step": "POST payment",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 27.2,
+      "ttfbP95": 77.6,
+      "totalP50": 27.3,
+      "totalP95": 77.8
+    },
+    {
+      "who": "merchant",
+      "step": "GET receipt (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 11.3,
+      "ttfbP95": 14.5,
+      "totalP50": 22.5,
+      "totalP95": 26.5,
+      "jsFiles": 11,
+      "jsRawKB": 608,
+      "jsGzipKB": 191,
+      "cssGzipKB": 5,
+      "htmlKB": 107
+    },
+    {
+      "who": "customer",
+      "step": "GET /c balance (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 10,
+      "ttfbP95": 12.1,
+      "totalP50": 13.8,
+      "totalP95": 16.5,
+      "jsFiles": 9,
+      "jsRawKB": 580,
+      "jsGzipKB": 181,
+      "cssGzipKB": 5,
+      "htmlKB": 94
+    },
+    {
+      "who": "customer",
+      "step": "GET /c/a/:id/history (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 10.2,
+      "ttfbP95": 22,
+      "totalP50": 24.9,
+      "totalP95": 33.4,
+      "jsFiles": 9,
+      "jsRawKB": 580,
+      "jsGzipKB": 181,
+      "cssGzipKB": 5,
+      "htmlKB": 137
+    },
+    {
+      "who": "customer",
+      "step": "GET /api/me/accounts",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 6.7,
+      "ttfbP95": 7.1,
+      "totalP50": 6.8,
+      "totalP95": 7.2
+    },
+    {
+      "who": "admin",
+      "step": "GET /admin (page)",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 233.2,
+      "ttfbP95": 243.4,
+      "totalP50": 237.5,
+      "totalP95": 248,
+      "jsFiles": 9,
+      "jsRawKB": 583,
+      "jsGzipKB": 182,
+      "cssGzipKB": 5,
+      "htmlKB": 102
+    },
+    {
+      "who": "admin",
+      "step": "GET /api/admin/search?q=Shop",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 29.8,
+      "ttfbP95": 31.2,
+      "totalP50": 29.9,
+      "totalP95": 31.3
+    },
+    {
+      "who": "admin",
+      "step": "GET /api/admin/merchants/:id",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 9.8,
+      "ttfbP95": 11.5,
+      "totalP50": 10,
+      "totalP95": 11.6
+    },
+    {
+      "who": "admin",
+      "step": "GET /api/admin/shops/:id",
+      "statuses": {
+        "200": 30
+      },
+      "ttfbP50": 6.8,
+      "ttfbP95": 7.4,
+      "totalP50": 6.8,
+      "totalP95": 7.6
+    }
+  ],
+  "missingAssets": 0
+}

@@ -1,5 +1,7 @@
 import "server-only";
 import { SandboxProvider } from "./sandbox";
+import { resetBreakers, withBreaker } from "@/server/resilience/breaker";
+import { withTimeout } from "@/server/resilience/timeout";
 
 /**
  * Payment provider boundary (Phase 5 §10–13).
@@ -71,13 +73,34 @@ export interface PaymentProviderAdapter {
 let override: PaymentProviderAdapter | null | undefined;
 export function setPaymentProviderForTests(p: PaymentProviderAdapter | null | undefined) {
   override = p;
+  resetBreakers();
+}
+
+/**
+ * Network calls to the provider get a circuit breaker and a hard timeout
+ * (Phase 16 §23–24, §34). An open circuit or a timeout is an ERROR to the
+ * payment service, never a status: the payment stays pending/processing and
+ * is resolved later by getPayment or a verified webhook. parseWebhook is
+ * local signature verification and is not wrapped.
+ */
+const timeoutMs = () => Number(process.env.KREDI_PROVIDER_TIMEOUT_MS ?? 15_000);
+export function resilient(p: PaymentProviderAdapter): PaymentProviderAdapter {
+  const guard = <T,>(op: string, fn: () => Promise<T>) => withBreaker(`payments:${p.name}`, () => withTimeout(fn(), timeoutMs(), `payment_${op}_timeout`));
+  return {
+    name: p.name,
+    testMode: p.testMode,
+    createPayment: (req) => guard("create", () => p.createPayment(req)),
+    getPayment: (ref) => guard("get", () => p.getPayment(ref)),
+    parseWebhook: (raw, headers, now) => p.parseWebhook(raw, headers, now),
+    ...(p.refund ? { refund: (ref: string, amount: number, key: string) => guard("refund", () => p.refund!(ref, amount, key)) } : {}),
+  };
 }
 
 /** The configured provider, or null (NOT CONFIGURED: the UI offers in-shop payment only). */
 export function getPaymentProvider(): PaymentProviderAdapter | null {
-  if (override !== undefined) return override;
+  if (override !== undefined) return override ? resilient(override) : null;
   const kind = process.env.PAYMENT_PROVIDER ?? "none";
-  if (kind === "sandbox" && process.env.NODE_ENV !== "production") return new SandboxProvider();
+  if (kind === "sandbox" && process.env.NODE_ENV !== "production") return resilient(new SandboxProvider());
   return null;
 }
 

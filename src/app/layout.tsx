@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { dirOf } from "@/i18n/config";
 import { I18nProvider } from "@/i18n/client";
+import { clientDictionary } from "@/i18n/translate";
 import { ToastProvider } from "@/components/ui/Toast";
 import { getLocale, getT } from "@/server/page";
 import "./globals.css";
@@ -39,7 +40,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <a className="skip-link" href="#main">
           {t("common.skipToContent")}
         </a>
-        <I18nProvider locale={locale}>
+        <I18nProvider locale={locale} dict={clientDictionary(locale)}>
           <ToastProvider>{children}</ToastProvider>
         </I18nProvider>
       </body>

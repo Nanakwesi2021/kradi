@@ -1,6 +1,7 @@
 import "server-only";
 import type { Executor } from "../db/client";
 import { domainEvents } from "../db/schema";
+import { currentContext } from "../observability/context";
 
 /**
  * Financial domain events. Written inside the same database transaction as
@@ -28,5 +29,10 @@ export async function emit(
   db: Executor,
   e: { shopId: string; type: DomainEventType; aggregateType: "customer_account" | "ledger_transaction" | "dispute" | "payment"; aggregateId: string; payload: Record<string, unknown> },
 ): Promise<void> {
-  await db.insert(domainEvents).values(e);
+  // Envelope (Phase 16 §28): id, type, schema version, time, tenant (shop) and the
+  // request that caused it (correlation id = request id; trace id kept for tracing).
+  const c = currentContext();
+  await db.insert(domainEvents).values({ ...e, version: EVENT_SCHEMA_VERSION, correlationId: c?.requestId ?? null, traceId: c?.traceId ?? null });
 }
+
+export const EVENT_SCHEMA_VERSION = 1;

@@ -108,6 +108,20 @@ export async function processExportJobs(db: Db, limit = 3) {
   return jobs.length;
 }
 
+/**
+ * Recovery (Phase 16 §21): a job left in `processing` by a process that died
+ * is closed as failed ("worker_lost") after 30 minutes, so the requester sees
+ * the outcome and can ask again. Never re-run silently (the export is audited).
+ */
+export async function failStaleExportJobs(db: Db): Promise<number> {
+  const rows = await db
+    .update(exportJobs)
+    .set({ status: "failed", error: "worker_lost", finishedAt: new Date() })
+    .where(and(eq(exportJobs.status, "processing"), lt(exportJobs.startedAt, new Date(Date.now() - 30 * 60_000))))
+    .returning({ id: exportJobs.id });
+  return rows.length;
+}
+
 /** CSV cell: quoted when needed; formula-looking text neutralised (CSV injection). */
 export function cell(v: unknown): string {
   if (v === null || v === undefined) return "";

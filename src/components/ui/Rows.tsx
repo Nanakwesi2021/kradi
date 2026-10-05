@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { Locale } from "@/i18n/config";
-import { translator } from "@/i18n/translate";
+import { tFor } from "@/i18n/shared";
 import { formatMoney } from "@/lib/money";
 import { formatDay, formatTime, formatWhen } from "@/lib/dates";
 import { Badge } from "./Badge";
@@ -11,7 +11,7 @@ import { Money } from "./Money";
 export type AccountLabel = "up_to_date" | "settled" | "near_limit" | "limit_reached" | "over_limit" | "overdue" | "suspended";
 
 export function AccountBadge({ label, locale }: { label: AccountLabel; locale: Locale }) {
-  const t = translator(locale);
+  const t = tFor(locale);
   switch (label) {
     case "overdue":
       return <Badge tone="err" icon="clock">{t("status.overdue")}</Badge>;
@@ -134,7 +134,7 @@ export function TxRow({
   showDay?: boolean;
   afterLabel?: "merchant" | "customer";
 }) {
-  const t = translator(locale);
+  const t = tFor(locale);
   const k = KIND[tx.type];
   const struck = Boolean(tx.reversedById);
   const typeWord = t(`tx.${tx.type}`);

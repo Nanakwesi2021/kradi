@@ -46,6 +46,16 @@
 | Capacity: throughput | requests per instance vs the measured saturation point (CAPACITY_PLAN) | > 60% for 1 h | P3 | Engineering lead | CAPACITY_PLAN |
 | Cost spike | daily SMS/AI/compute spend | > 2× the 7-day average | P3 | Finance + engineering lead | COST_OBSERVABILITY |
 | Certificate expiry | TLS cert days left | < 14 days | P3 | Platform owner | PRODUCTION_RUNBOOK |
+| **Finance (Phase 17, only once `finance_infrastructure` is on)** | | | | | |
+| Reconciliation exception (critical) | log `finance.reconciliation_exception` with `severity=critical` | any new | **P1** | Financial operations + on-call | RECONCILIATION_RUNBOOK |
+| Reconciliation exception (high) | same, `severity=high` | any new | P2 | Financial operations | RECONCILIATION_RUNBOOK |
+| Daily reconciliation missing | no `financial_reconciliation_runs` row for yesterday per provider by 06:00 | any | P2 | Financial operations | RECONCILIATION_RUNBOOK §Daily |
+| Finance job stopped | health `jobs`: `finance` without success in 3 intervals (45 min) | any | P2 | On-call | QUEUE_RUNBOOK §Scheduler |
+| Journal unbalanced | integrity `journal_unbalanced` | any | **P1** | On-call + finance lead | FINANCIAL_INTEGRITY.md |
+| Refund without reversal / state mismatch | integrity `refund_without_reversal`, `refund_state_mismatch` | any | P2 | Financial operations | FINANCIAL_OPERATIONS_RUNBOOK |
+| Approval stuck executing | integrity `approval_stuck_executing` | any | P2 | On-call | SETTLEMENT_RUNBOOK |
+| Manual adjustment volume | anomaly `adjustment_volume` | ≥ 3 / 24 h | P3 | Finance lead | FINANCIAL_RISK_ENGINE |
+| Refund burst | anomaly `refund_burst` | ≥ 3 / shop / 24 h | P3 | Financial operations | FINANCIAL_RISK_ENGINE |
 
 ## Routing
 

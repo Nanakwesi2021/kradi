@@ -496,15 +496,26 @@ export const paymentRefunds = pgTable(
     id: id(),
     paymentId: uuid("payment_id").notNull().references(() => payments.id),
     amountMinor: money("amount_minor").notNull(),
-    status: text("status").notNull().default("pending"), // pending | succeeded | failed
+    /** requested → approved → processing → completed | failed | cancelled (finance/state.ts). Rows are never deleted. */
+    status: text("status").notNull().default("requested"),
     providerReference: text("provider_reference"),
     reversalTransactionId: uuid("reversal_transaction_id").references(() => ledgerTransactions.id),
     requestedBy: uuid("requested_by").notNull().references(() => users.id),
+    approvedBy: uuid("approved_by").references(() => users.id),
     failureReason: text("failure_reason"),
+    idempotencyKey: text("idempotency_key"),
+    attempts: integer("attempts").notNull().default(0),
+    correlationId: text("correlation_id"),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
   },
-  (t) => [check("payment_refunds_amount_positive", sql`${t.amountMinor} > 0`), uniqueIndex("payment_refunds_one_per_payment").on(t.paymentId)],
+  (t) => [
+    check("payment_refunds_amount_positive", sql`${t.amountMinor} > 0`),
+    check("payment_refunds_status_chk", sql`${t.status} in ('requested','approved','processing','completed','failed','cancelled')`),
+    uniqueIndex("payment_refunds_one_live_per_payment").on(t.paymentId).where(sql`status not in ('failed','cancelled')`),
+    uniqueIndex("payment_refunds_idempotency_uq").on(t.idempotencyKey),
+  ],
 );
 
 /** Payment ↔ provider ↔ ledger reconciliation findings. Never auto-repaired. */
@@ -736,6 +747,9 @@ export const sandboxProviderPayments = pgTable("sandbox_provider_payments", {
   currency: text("currency").notNull(),
   status: text("status").notNull().default("pending"), // pending | succeeded | failed | cancelled | refunded
   refundedMinor: money("refunded_minor").notNull().default(0),
+  refundIdempotencyKey: text("refund_idempotency_key"),
+  refundReference: text("refund_reference"),
+  refundedAt: timestamp("refunded_at", { withTimezone: true }),
   returnUrl: text("return_url").notNull(),
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -913,7 +927,7 @@ export const adminApprovals = pgTable(
   {
     id: id(),
     kind: text("kind").notNull(), // transaction_correction
-    status: text("status").notNull().default("pending"), // pending | executed | rejected | cancelled | expired | failed
+    status: text("status").notNull().default("pending"), // pending | executing | executed | rejected | cancelled | expired | failed
     shopId: uuid("shop_id").references(() => shops.id),
     targetId: uuid("target_id").notNull(),
     payload: jsonb("payload").notNull(),
@@ -929,7 +943,7 @@ export const adminApprovals = pgTable(
   (t) => [
     index("admin_approvals_status_idx").on(t.status, t.requestedAt),
     uniqueIndex("admin_approvals_pending_target_uq").on(t.kind, t.targetId).where(sql`status = 'pending'`),
-    check("admin_approvals_status_chk", sql`${t.status} in ('pending', 'executed', 'rejected', 'cancelled', 'expired', 'failed')`),
+    check("admin_approvals_status_chk", sql`${t.status} in ('pending', 'executing', 'executed', 'rejected', 'cancelled', 'expired', 'failed')`),
     check("admin_approvals_two_people", sql`${t.decidedBy} is null or ${t.decidedBy} <> ${t.requestedBy}`),
   ],
 );
@@ -1787,3 +1801,260 @@ export const integrityFindings = pgTable(
     check("integrity_findings_status_chk", sql`${t.status} in ('open','acknowledged','resolved')`),
   ],
 );
+
+// ---------------------------------------------------------------- financial infrastructure (Phase 17)
+// Domains (docs/FINANCIAL_SOURCE_OF_TRUTH.md): A credit ledger (ledger_transactions), B platform
+// billing (subscriptions), C provider processing (payments, provider_transactions), D settlement
+// and clearing (settlement_*, journal_*). Nothing below writes to Domain A.
+
+/** Central idempotency for financial mutations outside the ledger (the ledger keeps its own per-shop operation id). */
+export const idempotencyRecords = pgTable(
+  "idempotency_records",
+  {
+    id: id(),
+    scope: text("scope").notNull(),
+    operation: text("operation").notNull(),
+    key: text("key").notNull(),
+    actorId: uuid("actor_id").references(() => users.id),
+    organizationId: uuid("organization_id").references(() => merchants.id),
+    shopId: uuid("shop_id").references(() => shops.id),
+    requestHash: text("request_hash").notNull(),
+    status: text("status").notNull().default("in_progress"),
+    resultReference: text("result_reference"),
+    response: jsonb("response"),
+    createdAt: createdAt(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("idempotency_records_key_uq").on(t.scope, t.operation, t.key), check("idempotency_records_status_chk", sql`${t.status} in ('in_progress','succeeded','failed')`)],
+);
+
+/** Versioned fee rules. Immutable (trigger); a new version closes the previous one. */
+export const feeSchedules = pgTable(
+  "fee_schedules",
+  {
+    id: id(),
+    feeType: text("fee_type").notNull(),
+    provider: text("provider"),
+    version: integer("version").notNull(),
+    method: text("method").notNull(),
+    bps: integer("bps").notNull().default(0),
+    fixedMinor: money("fixed_minor").notNull().default(0),
+    minMinor: money("min_minor").notNull().default(0),
+    maxMinor: money("max_minor"),
+    currency: text("currency").notNull().default("MAD"),
+    rounding: text("rounding").notNull().default("half_up"),
+    taxTreatment: text("tax_treatment").notNull().default("REQUIRES_LEGAL_REVIEW"),
+    effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull(),
+    effectiveTo: timestamp("effective_to", { withTimezone: true }),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("fee_schedules_lookup_idx").on(t.feeType, t.provider, t.effectiveFrom)],
+);
+
+export const accountingPeriods = pgTable("accounting_periods", {
+  id: id(),
+  period: text("period").notNull().unique(), // YYYY-MM (UTC)
+  status: text("status").notNull().default("open"), // open | closing | closed
+  closingStartedAt: timestamp("closing_started_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedBy: uuid("closed_by").references(() => users.id),
+  evidence: jsonb("evidence"),
+  createdAt: createdAt(),
+});
+
+/** Clearing-journal accounts. Merchant-owned accounts track the merchant's money at a provider: never KREDI's cash. */
+export const accountingAccounts = pgTable("accounting_accounts", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  kind: text("kind").notNull(),
+  normalSide: text("normal_side").notNull(),
+  ownerType: text("owner_type").notNull(),
+  merchantId: uuid("merchant_id").references(() => merchants.id),
+  provider: text("provider"),
+  currency: text("currency").notNull().default("MAD"),
+  createdAt: createdAt(),
+});
+
+export const journalEntries = pgTable(
+  "journal_entries",
+  {
+    id: id(),
+    reference: text("reference").notNull().unique(), // JE-XXXXXXXX
+    dedupeKey: text("dedupe_key").notNull().unique(),
+    sourceType: text("source_type").notNull(),
+    sourceId: text("source_id").notNull(),
+    description: text("description").notNull(),
+    currency: text("currency").notNull().default("MAD"),
+    reversesEntryId: uuid("reverses_entry_id").unique(),
+    correlationId: text("correlation_id"),
+    createdBy: uuid("created_by").references(() => users.id),
+    postedAt: timestamp("posted_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("journal_entries_source_idx").on(t.sourceType, t.sourceId), index("journal_entries_posted_idx").on(t.postedAt)],
+);
+
+export const journalLines = pgTable(
+  "journal_lines",
+  {
+    id: id(),
+    entryId: uuid("entry_id").notNull().references(() => journalEntries.id),
+    accountId: uuid("account_id").notNull().references(() => accountingAccounts.id),
+    side: text("side").notNull(), // debit | credit
+    amountMinor: money("amount_minor").notNull(),
+    currency: text("currency").notNull().default("MAD"),
+  },
+  (t) => [index("journal_lines_entry_idx").on(t.entryId), index("journal_lines_account_idx").on(t.accountId)],
+);
+
+/** Provider statement lines (what the provider says happened), imported, never edited. */
+export const providerTransactions = pgTable(
+  "provider_transactions",
+  {
+    id: id(),
+    provider: text("provider").notNull(),
+    providerTxnId: text("provider_txn_id").notNull(),
+    kind: text("kind").notNull(), // payment | refund | fee | adjustment | chargeback
+    providerReference: text("provider_reference"),
+    amountMinor: money("amount_minor").notNull(),
+    currency: text("currency").notNull(),
+    status: text("status").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    settlementReference: text("settlement_reference"),
+    raw: jsonb("raw").notNull().default({}),
+    importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("provider_transactions_txn_uq").on(t.provider, t.providerTxnId), index("provider_transactions_ref_idx").on(t.provider, t.providerReference)],
+);
+
+export const financialReconciliationRuns = pgTable("financial_reconciliation_runs", {
+  id: id(),
+  reference: text("reference").notNull().unique(), // RCN-XXXXXXXX
+  provider: text("provider").notNull(),
+  scope: text("scope").notNull(), // payments | settlement
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+  windowEnd: timestamp("window_end", { withTimezone: true }).notNull(),
+  status: text("status").notNull().default("open"),
+  krediCount: integer("kredi_count").notNull().default(0),
+  providerCount: integer("provider_count").notNull().default(0),
+  matchedCount: integer("matched_count").notNull().default(0),
+  unmatchedCount: integer("unmatched_count").notNull().default(0),
+  exceptionCount: integer("exception_count").notNull().default(0),
+  krediTotalMinor: money("kredi_total_minor").notNull().default(0),
+  providerTotalMinor: money("provider_total_minor").notNull().default(0),
+  differenceMinor: money("difference_minor").notNull().default(0),
+  startedBy: uuid("started_by").references(() => users.id),
+  correlationId: text("correlation_id"),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedBy: uuid("closed_by").references(() => users.id),
+});
+
+export const reconciliationMatches = pgTable("reconciliation_matches", {
+  id: id(),
+  runId: uuid("run_id").notNull().references(() => financialReconciliationRuns.id),
+  paymentId: uuid("payment_id").references(() => payments.id),
+  refundId: uuid("refund_id").references(() => paymentRefunds.id),
+  providerTransactionId: uuid("provider_transaction_id").references(() => providerTransactions.id),
+  settlementItemId: uuid("settlement_item_id"),
+  result: text("result").notNull(), // matched | unmatched | mismatch
+  rule: text("rule").notNull(),
+  detail: jsonb("detail").notNull().default({}),
+  createdAt: createdAt(),
+});
+
+export const reconciliationExceptions = pgTable("reconciliation_exceptions", {
+  id: id(),
+  reference: text("reference").notNull().unique(), // RCX-XXXXXXXX
+  runId: uuid("run_id").references(() => financialReconciliationRuns.id),
+  type: text("type").notNull(),
+  severity: text("severity").notNull(),
+  provider: text("provider").notNull(),
+  internalReference: text("internal_reference"),
+  externalReference: text("external_reference"),
+  paymentId: uuid("payment_id").references(() => payments.id),
+  settlementBatchId: uuid("settlement_batch_id"),
+  shopId: uuid("shop_id").references(() => shops.id),
+  amountMinor: money("amount_minor"),
+  expectedMinor: money("expected_minor"),
+  differenceMinor: money("difference_minor"),
+  currency: text("currency").notNull().default("MAD"),
+  status: text("status").notNull().default("open"),
+  dedupeKey: text("dedupe_key").notNull(),
+  detail: jsonb("detail").notNull().default({}),
+  assignedTo: uuid("assigned_to").references(() => users.id),
+  resolution: text("resolution"),
+  resolvedBy: uuid("resolved_by").references(() => users.id),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  approvalId: uuid("approval_id"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const reconciliationExceptionEvents = pgTable("reconciliation_exception_events", {
+  id: id(),
+  exceptionId: uuid("exception_id").notNull().references(() => reconciliationExceptions.id),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  actorId: uuid("actor_id").references(() => users.id),
+  note: text("note"),
+  requestId: text("request_id"),
+  createdAt: createdAt(),
+});
+
+export const settlementBatches = pgTable("settlement_batches", {
+  id: id(),
+  reference: text("reference").notNull().unique(), // STB-XXXXXXXX
+  provider: text("provider").notNull(),
+  providerSettlementRef: text("provider_settlement_ref").notNull(),
+  currency: text("currency").notNull().default("MAD"),
+  settlementDate: text("settlement_date").notNull(), // YYYY-MM-DD (date)
+  grossMinor: money("gross_minor").notNull(),
+  feesMinor: money("fees_minor").notNull(),
+  adjustmentsMinor: money("adjustments_minor").notNull().default(0),
+  netMinor: money("net_minor").notNull(),
+  itemCount: integer("item_count").notNull(),
+  status: text("status").notNull().default("created"),
+  reconciliationStatus: text("reconciliation_status").notNull().default("open"),
+  correlationId: text("correlation_id"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  settledAt: timestamp("settled_at", { withTimezone: true }),
+});
+
+export const settlementItems = pgTable("settlement_items", {
+  id: id(),
+  batchId: uuid("batch_id").notNull().references(() => settlementBatches.id),
+  providerTxnId: text("provider_txn_id").notNull(),
+  kind: text("kind").notNull(), // payment | refund
+  providerReference: text("provider_reference"),
+  paymentId: uuid("payment_id").references(() => payments.id),
+  refundId: uuid("refund_id").references(() => paymentRefunds.id),
+  merchantId: uuid("merchant_id").references(() => merchants.id),
+  shopId: uuid("shop_id").references(() => shops.id),
+  grossMinor: money("gross_minor").notNull(),
+  feeMinor: money("fee_minor").notNull(),
+  netMinor: money("net_minor").notNull(),
+  expectedFeeMinor: money("expected_fee_minor"),
+  feeScheduleId: uuid("fee_schedule_id").references(() => feeSchedules.id),
+  feeScheduleVersion: integer("fee_schedule_version"),
+  currency: text("currency").notNull().default("MAD"),
+  createdAt: createdAt(),
+});
+
+export const settlementAdjustments = pgTable("settlement_adjustments", {
+  id: id(),
+  batchId: uuid("batch_id").notNull().references(() => settlementBatches.id),
+  source: text("source").notNull(), // provider | manual
+  amountMinor: money("amount_minor").notNull(),
+  currency: text("currency").notNull().default("MAD"),
+  reason: text("reason").notNull(),
+  evidence: text("evidence"),
+  status: text("status").notNull(), // pending_approval | posted | rejected
+  requestedBy: uuid("requested_by").references(() => users.id),
+  approvalId: uuid("approval_id"),
+  journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
+  createdAt: createdAt(),
+});

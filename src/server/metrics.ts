@@ -18,7 +18,14 @@ export type CounterName =
   | "outbound_webhook_failed"
   | "outbound_webhook_dead"
   | "circuit_open_rejections"
-  | "rate_limited";
+  | "rate_limited"
+  | "idempotency_conflicts"
+  | "finance_journal_posted"
+  | "finance_exceptions_created"
+  | "finance_settlement_imported"
+  | "finance_refunds_completed"
+  | "finance_refunds_failed"
+  | "finance_payment_postings_recovered";
 export function inc(name: CounterName, by = 1) {
   counters.set(name, (counters.get(name) ?? 0) + by);
 }

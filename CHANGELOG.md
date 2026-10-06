@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.17.0 — Phase 17: financial infrastructure, reconciliation, settlement and treasury controls
+
+Report: [docs/PHASE_17_FINANCIAL_READINESS_REPORT.md](docs/PHASE_17_FINANCIAL_READINESS_REPORT.md). Decision: **GO** for record integrity; **NO-GO** for real-money settlement and platform billing (no provider, no legal review). Nothing regulated is activated.
+
+### Fixed in existing money flows (audit F1–F5)
+- Failed refunds are kept (they were deleted); refund state machine; one live refund per payment; refunds cannot be deleted.
+- Pending / timed-out / interrupted refunds are driven to completion with the same provider key; the reversal is keyed by the refund.
+- Verified payments whose ledger posting was interrupted are recovered and posted exactly once.
+- Admin corrections are `executing` until the reversal exists, and recovered after a crash.
+
+### New (flag `finance_infrastructure`, off; sandbox provider only)
+- Central idempotency records; versioned, immutable fee schedules with half-up integer fees.
+- Double-entry clearing journal: DB-enforced balance, immutability, period locks; trial balance; reversal entries; period close with evidence.
+- Provider statement import and deterministic reconciliation (13 exception types, deduplicated, never deleted, append-only history, four-eyes waivers).
+- Settlement batches and items from provider reports (`net = gross − fees + adjustments` enforced), fee checks against the schedule in force, manual adjustments with four-eyes, delayed-settlement detection.
+- Money trace, payment search, reports by domain; `/admin/finance` screen (fr/ar/en) with adjustment requests and period close.
+- Finance permissions (`finance.view/reconcile/approve/configure`), step-up for approve/configure.
+- Seven integrity checks, five risk signals, three financial events, a `finance` job (every 15 min).
+- Migration 0016 (refund statuses renamed in place; requires a refund pause during deploy).
+
 ## 0.16.0 — Phase 16: reliability, observability, performance and scale readiness (includes the Phase 14 repair)
 
 Report: [docs/PHASE_16_SCALE_READINESS_REPORT.md](docs/PHASE_16_SCALE_READINESS_REPORT.md). Decision: **NO-GO** for production scale until the operational P1s are closed (no environment, monitoring, on-call, scheduler, SMS provider, managed backups).

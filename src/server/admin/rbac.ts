@@ -67,6 +67,14 @@ export const ADMIN_PERMISSIONS = [
   "ai.view",
   /** Phase 13: plans and organization subscriptions (billing authority on the KREDI side). */
   "billing.manage",
+  /** Phase 17: financial operations — read payments, settlement, reconciliation, journal, money trace. */
+  "finance.view",
+  /** Run reconciliation, investigate / resolve exceptions, request adjustments and refunds' review. */
+  "finance.reconcile",
+  /** Second pair of eyes: approve adjustments and waivers above the thresholds (never one's own request). */
+  "finance.approve",
+  /** Fee schedules, financial limits, period close. */
+  "finance.configure",
 ] as const;
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
 
@@ -162,6 +170,10 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
     "intelligence.view",
     "intelligence.review",
     "billing.manage",
+    "finance.view",
+    "finance.reconcile",
+    "finance.approve",
+    "finance.configure",
   ],
   /** Watches access and abuse; can stop a merchant, cannot touch money. */
   security_admin: [
@@ -210,6 +222,8 @@ export const STEP_UP: ReadonlySet<AdminPermission> = new Set<AdminPermission>([
   "flags.update",
   "admin.manage",
   "billing.manage",
+  "finance.approve",
+  "finance.configure",
 ]);
 
 /** Admin sessions are shorter than merchant sessions (§54). */

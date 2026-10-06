@@ -17,7 +17,8 @@ import {
   payments,
   shops,
 } from "../db/schema";
-import { AppError } from "../errors";
+import { AppError, isUniqueViolation } from "../errors";
+import { currentContext } from "../observability/context";
 import { log } from "../log";
 import { inc } from "../metrics";
 import { requirePermission, type Actor, type MerchantContext } from "../auth/context";
@@ -579,47 +580,168 @@ export async function listShopPayments(db: Executor, ctx: MerchantContext, limit
     .limit(limit);
 }
 
-// ---------------------------------------------------------------- refunds (§21)
+// ---------------------------------------------------------------- refunds (§21, Phase 17 §7)
 
 /**
- * Provider refund (money back through the provider) — owner only. When the
- * provider confirms it, the ledger payment is corrected with its own,
- * linked reversal (reason provider_refund): two distinct records.
+ * Provider refund (money back through the provider), owner only.
+ *
+ * Lifecycle (finance/state.ts REFUND_TRANSITIONS):
+ *   requested → approved → processing → completed | failed      (cancelled before processing)
+ * - At most one live refund per payment (partial unique index): a concurrent
+ *   or repeated request returns the live refund instead of creating another.
+ * - The provider call carries `refund:<refund id>` as idempotency key, so a
+ *   retry after a timeout or a crash never refunds twice.
+ * - Failed refunds are KEPT (Phase 16 deleted them to allow a retry, which
+ *   erased financial history); a new request creates a new row.
+ * - "completed" happens only on the provider's confirmation (synchronous
+ *   answer, getRefund, or a later idempotent re-call by the finance job). Then
+ *   the ledger payment is corrected with its own linked reversal (operation id
+ *   = refund id, so a replay cannot reverse twice).
  */
+type RefundRow = typeof paymentRefunds.$inferSelect;
+
 export async function refundPayment(db: Db, ctx: MerchantContext, paymentId: string) {
   await requirePermission(db, ctx, "payment.refund");
   const [p] = await db.select().from(payments).where(and(eq(payments.id, paymentId), eq(payments.shopId, ctx.shop.id))).limit(1);
   if (!p) throw new AppError("NOT_FOUND");
-  if (p.status !== "succeeded") throw new AppError("PAYMENT_INVALID_STATE");
   const provider = getPaymentProvider();
+  const [live] = await db.select().from(paymentRefunds).where(and(eq(paymentRefunds.paymentId, p.id), sql`${paymentRefunds.status} not in ('failed','cancelled')`)).limit(1);
+  if (live) {
+    // Idempotent: the same refund, not a second one. Completed → the payment is already refunded.
+    if (live.status === "completed") throw new AppError("PAYMENT_INVALID_STATE");
+    return { status: "pending" as const, refundId: live.id, reversalTransactionId: null as string | null };
+  }
+  if (p.status !== "succeeded") throw new AppError("PAYMENT_INVALID_STATE");
   if (!provider || provider.name !== p.provider || !provider.refund || !p.providerReference) throw new AppError("PAYMENT_UNAVAILABLE");
-  const [refund] = await db
-    .insert(paymentRefunds)
-    .values({ paymentId: p.id, amountMinor: p.amountMinor, requestedBy: ctx.userId })
-    .onConflictDoNothing()
+  let refund: RefundRow | undefined;
+  try {
+    [refund] = await db
+      .insert(paymentRefunds)
+      .values({ paymentId: p.id, amountMinor: p.amountMinor, requestedBy: ctx.userId, status: "approved", approvedBy: ctx.userId, correlationId: currentContext()?.requestId ?? null })
+      .returning();
+  } catch (e) {
+    if (isUniqueViolation(e, "payment_refunds_one_live_per_payment")) return { status: "pending" as const, refundId: "", reversalTransactionId: null as string | null };
+    throw e;
+  }
+  await db.update(paymentRefunds).set({ idempotencyKey: `refund:${refund!.id}` }).where(eq(paymentRefunds.id, refund!.id));
+  await writeAudit(db, { shopId: ctx.shop.id, actorUserId: ctx.userId, action: "payment.refund_requested", entityType: "payment", entityId: p.id, requestId: ctx.requestId, metadata: { refundId: refund!.id, amountMinor: p.amountMinor } });
+  const out = await driveRefund(db, refund!.id, ctx);
+  if (out.status === "failed") throw new AppError("PAYMENT_PROVIDER_ERROR");
+  return out;
+}
+
+/**
+ * Moves one refund forward: approved → processing → provider (same key) →
+ * completed | failed | still processing. Safe to call again at any time
+ * (finance job, after a crash or a pending answer).
+ */
+export async function driveRefund(db: Db, refundId: string, ctx?: MerchantContext): Promise<{ status: "succeeded" | "pending" | "failed"; refundId: string; reversalTransactionId?: string | null }> {
+  const [r0] = await db.select().from(paymentRefunds).where(eq(paymentRefunds.id, refundId)).limit(1);
+  if (!r0) throw new AppError("NOT_FOUND");
+  if (r0.status === "completed") return { status: "succeeded", refundId, reversalTransactionId: r0.reversalTransactionId };
+  if (r0.status === "failed" || r0.status === "cancelled") return { status: "failed", refundId };
+  if (r0.status === "requested") return { status: "pending", refundId };
+  // approved → processing, or processing → processing (re-check): attempts + 1, conditional on the status read.
+  const [r] = await db
+    .update(paymentRefunds)
+    .set({ status: "processing", attempts: sql`${paymentRefunds.attempts} + 1`, updatedAt: new Date() })
+    .where(and(eq(paymentRefunds.id, refundId), eq(paymentRefunds.status, r0.status)))
     .returning();
-  if (!refund) throw new AppError("PAYMENT_INVALID_STATE"); // already requested
-  await writeAudit(db, { shopId: ctx.shop.id, actorUserId: ctx.userId, action: "payment.refund_requested", entityType: "payment", entityId: p.id, requestId: ctx.requestId, metadata: { amountMinor: p.amountMinor } });
-  const r = await provider.refund(p.providerReference, p.amountMinor, `refund:${refund.id}`).catch(() => ({ refundReference: null, status: "failed" as const }));
-  if (r.status !== "succeeded") {
-    await db.update(paymentRefunds).set({ status: r.status === "pending" ? "pending" : "failed", providerReference: r.refundReference, updatedAt: new Date() }).where(eq(paymentRefunds.id, refund.id));
-    if (r.status === "failed") {
-      // Allow a later retry: a failed refund does not block the payment.
-      await db.delete(paymentRefunds).where(and(eq(paymentRefunds.id, refund.id), eq(paymentRefunds.status, "failed")));
-      throw new AppError("PAYMENT_PROVIDER_ERROR");
+  if (!r) return { status: "pending", refundId };
+  const p = await loadPayment(db, r.paymentId);
+  const provider = getPaymentProvider();
+  if (!provider || provider.name !== p.provider || !provider.refund || !p.providerReference) return { status: "pending", refundId };
+  let res: { refundReference: string | null; status: "succeeded" | "pending" | "failed" };
+  try {
+    res = await provider.refund(p.providerReference, r.amountMinor, r.idempotencyKey ?? `refund:${r.id}`);
+  } catch (e) {
+    // Timeout / outage: unknown outcome. Stays processing; the job re-asks with the same key.
+    log.warn("payment.refund_provider_error", { refundId, error: e instanceof Error ? e.message : String(e) });
+    return { status: "pending", refundId };
+  }
+  if (res.status === "pending") {
+    if (res.refundReference) await db.update(paymentRefunds).set({ providerReference: res.refundReference, updatedAt: new Date() }).where(eq(paymentRefunds.id, refundId));
+    return { status: "pending", refundId };
+  }
+  if (res.status === "failed") {
+    await db.update(paymentRefunds).set({ status: "failed", failureReason: "provider_refused", updatedAt: new Date() }).where(and(eq(paymentRefunds.id, refundId), eq(paymentRefunds.status, "processing")));
+    await writeAudit(db, { shopId: p.shopId, actorUserId: ctx?.userId ?? null, action: "payment.refund_failed", entityType: "payment", entityId: p.id, metadata: { refundId } });
+    inc("finance_refunds_failed");
+    return { status: "failed", refundId };
+  }
+  return completeRefund(db, r, p, res.refundReference, ctx);
+}
+
+async function completeRefund(db: Db, r: RefundRow, p: PaymentRow, refundReference: string | null, ctx?: MerchantContext) {
+  let reversalId: string | null = r.reversalTransactionId;
+  if (!reversalId && p.ledgerTransactionId) {
+    try {
+      const sys = ctx ?? { ...(await systemContext(db, p.shopId, r.requestedBy)), role: "owner" as const };
+      const rev = await reverseTransaction(db, sys, p.ledgerTransactionId, { reason: "provider_refund", comment: `refund ${r.id}`, operationId: r.id });
+      reversalId = rev.transaction.id;
+    } catch (e) {
+      // The provider refunded; the ledger could not record it. Never force: review, with an exception for finance.
+      const code = e instanceof AppError ? e.code : "INTERNAL";
+      await flagReview(db, p, `refund_ledger_refused:${code}`, { refundId: r.id }, "merchant");
     }
-    return { status: "pending" as const };
   }
-  let reversalId: string | null = null;
-  if (p.ledgerTransactionId) {
-    const rev = await reverseTransaction(db, ctx, p.ledgerTransactionId, { reason: "provider_refund", comment: `refund ${refund.id}`, operationId: refund.id });
-    reversalId = rev.transaction.id;
+  await db
+    .update(paymentRefunds)
+    .set({ status: "completed", providerReference: refundReference ?? r.providerReference, reversalTransactionId: reversalId, completedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(paymentRefunds.id, r.id), eq(paymentRefunds.status, "processing")));
+  const fresh = await loadPayment(db, p.id);
+  if (fresh.status === "succeeded") await transition(db, fresh, "refunded", ctx ? "merchant" : "provider_check", { refundId: r.id }, { refundedMinor: p.amountMinor });
+  await writeAudit(db, { shopId: p.shopId, actorUserId: ctx?.userId ?? null, action: "payment.refund_completed", entityType: "payment", entityId: p.id, requestId: ctx?.requestId ?? null, metadata: { refundId: r.id, reversalTransactionId: reversalId, providerReference: refundReference } });
+  await writeAudit(db, { shopId: p.shopId, actorUserId: ctx?.userId ?? null, action: "payment.refunded", entityType: "payment", entityId: p.id, requestId: ctx?.requestId ?? null, metadata: { refundId: r.id, reversalTransactionId: reversalId } });
+  await emit(db, { shopId: p.shopId, type: "PaymentRefunded", aggregateType: "payment", aggregateId: p.id, payload: { refundId: r.id, amountMinor: p.amountMinor, reversalTransactionId: reversalId } });
+  inc("finance_refunds_completed");
+  return { status: "succeeded" as const, refundId: r.id, reversalTransactionId: reversalId };
+}
+
+/** Finance job: refunds left approved or processing (crash, timeout, pending provider) are driven again with the same key. */
+export async function processOpenRefunds(db: Db, opts: { olderThanMs?: number } = {}) {
+  const rows = await db
+    .select({ id: paymentRefunds.id })
+    .from(paymentRefunds)
+    .where(and(inArray(paymentRefunds.status, ["approved", "processing"]), lt(paymentRefunds.updatedAt, new Date(Date.now() - (opts.olderThanMs ?? 120_000)))))
+    .limit(100);
+  const out = { checked: rows.length, completed: 0, failed: 0, pending: 0 };
+  for (const r of rows) {
+    const res = await driveRefund(db, r.id);
+    if (res.status === "succeeded") out.completed++;
+    else if (res.status === "failed") out.failed++;
+    else out.pending++;
   }
-  await db.update(paymentRefunds).set({ status: "succeeded", providerReference: r.refundReference, reversalTransactionId: reversalId, updatedAt: new Date() }).where(eq(paymentRefunds.id, refund.id));
-  await transition(db, p, "refunded", "merchant", { refundId: refund.id }, { refundedMinor: p.amountMinor });
-  await writeAudit(db, { shopId: ctx.shop.id, actorUserId: ctx.userId, action: "payment.refunded", entityType: "payment", entityId: p.id, requestId: ctx.requestId, metadata: { refundId: refund.id, reversalTransactionId: reversalId } });
-  await emit(db, { shopId: ctx.shop.id, type: "PaymentRefunded", aggregateType: "payment", aggregateId: p.id, payload: { refundId: refund.id, amountMinor: p.amountMinor, reversalTransactionId: reversalId } });
-  return { status: "succeeded" as const, reversalTransactionId: reversalId };
+  return out;
+}
+
+/**
+ * Finance job: a payment the provider confirmed but whose ledger posting did
+ * not happen (process died between the two steps) is posted now. Safe: the
+ * posting is keyed by the payment id (one effect, ever), and a refusal goes to
+ * review, never forced.
+ */
+export async function recoverUnpostedPayments(db: Db, opts: { olderThanMs?: number } = {}) {
+  const rows = await db
+    .select()
+    .from(payments)
+    .where(and(eq(payments.status, "succeeded"), eq(payments.ledgerStatus, "not_posted"), lt(payments.updatedAt, new Date(Date.now() - (opts.olderThanMs ?? 120_000)))))
+    .limit(100);
+  let recovered = 0;
+  for (const p of rows) {
+    const provider = getPaymentProvider();
+    if (!provider || provider.name !== p.provider || !p.providerReference) continue;
+    const truth = await provider.getPayment(p.providerReference).catch(() => null);
+    if (!truth || truth.status !== "succeeded" || truth.amountMinor !== p.amountMinor || truth.currency !== p.currency) continue;
+    await postToLedger(db, p, truth);
+    const [after] = await db.select({ ledgerStatus: payments.ledgerStatus }).from(payments).where(eq(payments.id, p.id));
+    if (after?.ledgerStatus === "posted") {
+      recovered++;
+      inc("finance_payment_postings_recovered");
+      await writeAudit(db, { shopId: p.shopId, actorUserId: null, action: "finance.payment_posting_recovered", entityType: "payment", entityId: p.id, metadata: { providerReference: p.providerReference } });
+    }
+  }
+  return { checked: rows.length, recovered };
 }
 
 // ---------------------------------------------------------------- reconciliation (§44–45)

@@ -40,7 +40,7 @@ DATABASE_URL=postgres://… PG_LOAD=1 KREDI_DB_POOL_MAX=20 npx vitest run tests/
 scripts/dr-drill.sh <socket-dir> <source-db> <restore-db>
 ```
 
-Scheduler (production): `POST /api/internal/jobs/{notifications|webhooks}` every minute, `integrity` and `intelligence` every 15 min (`integrity?full=1` nightly), `maintenance` hourly, with `Authorization: Bearer $KREDI_CRON_SECRET`.
+Scheduler (production): `POST /api/internal/jobs/{notifications|webhooks}` every minute, `integrity`, `intelligence` and `finance` every 15 min (`integrity?full=1` nightly), `maintenance` hourly, with `Authorization: Bearer $KREDI_CRON_SECRET`.
 
 ## Open items (from the Phase 16 report)
 
@@ -50,3 +50,12 @@ Scheduler (production): `POST /api/internal/jobs/{notifications|webhooks}` every
 4. Subscription payment collection (Phase 10) not built.
 5. Not yet measured: real devices/3G/TTI, offline PWA install, multi-instance HTTP load.
 6. Native French/Arabic review (including the new Developers strings).
+
+## Phase 17: financial infrastructure
+
+- Report: [PHASE_17_FINANCIAL_READINESS_REPORT.md](PHASE_17_FINANCIAL_READINESS_REPORT.md). GO for record integrity; **NO-GO for real-money settlement** (no provider, no legal review).
+- Code: `src/server/finance/`, admin screen `/admin/finance`, API `/api/admin/finance/*`, migration `drizzle/0016_phase17_finance.sql`.
+- Everything in Domains C/D is behind the flag `finance_infrastructure` (off) and works with the sandbox provider only.
+- Tests: `tests/phase17/`. PostgreSQL load: `PG_LOAD=1 DATABASE_URL=… npx vitest run tests/phase17/pg.finance.test.ts` → `docs/perf/phase17-finance.json`.
+- **Deploying 0016 needs a refund pause** (FINANCIAL_MIGRATION_RUNBOOK.md).
+- Finance runbooks: FINANCIAL_OPERATIONS_RUNBOOK, RECONCILIATION_RUNBOOK, SETTLEMENT_RUNBOOK.

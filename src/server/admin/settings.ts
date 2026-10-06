@@ -68,6 +68,32 @@ export const SETTINGS = {
     default: "metadata",
     valid: (v: unknown) => v === "metadata" || v === "minimal",
   },
+  // ---- Phase 17 financial controls (§27–§28). Server-side; every change audited by the settings service.
+  /** Waiving a reconciliation exception whose |difference| exceeds this needs a second finance admin. */
+  finance_waiver_approval_threshold_minor: {
+    default: 100_000,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1_000_000_000,
+  },
+  /** Manual settlement adjustments above this need a second finance admin (0 = every adjustment). */
+  finance_adjustment_approval_threshold_minor: {
+    default: 0,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1_000_000_000,
+  },
+  /** Largest manual settlement adjustment accepted at all. */
+  finance_adjustment_max_minor: {
+    default: 5_000_000,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1_000_000_000,
+  },
+  /** A verified payment without a settlement item after this many days raises delayed_settlement. */
+  finance_settlement_expected_days: {
+    default: 3,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 30,
+  },
+  /** Fee difference (provider vs schedule) tolerated per item before fee_mismatch, in minor units. */
+  finance_fee_tolerance_minor: {
+    default: 0,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10_000,
+  },
 } as const;
 export type SettingKey = keyof typeof SETTINGS;
 export type SettingValue<K extends SettingKey> = (typeof SETTINGS)[K]["default"] extends number ? number : string;

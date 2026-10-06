@@ -7,6 +7,7 @@ import { adminApprovals, auditLogs, customerAccounts, ledgerTransactions, mercha
 import { AppError } from "../errors";
 import type { Actor, MerchantContext } from "../auth/context";
 import { reverseTransaction } from "../domain/ledger";
+import { writeAudit } from "../domain/audit";
 import { adminAudit, authorizeAdmin, requireAdminPermission, requireReason } from "./core";
 import { getSetting } from "./settings";
 import { ADMIN_PAGE, accountRef, dayRange, decodeCursor, encodeCursor, merchantRef } from "./util";
@@ -247,10 +248,11 @@ export async function approveCorrection(db: Db, actor: Actor, approvalId: string
     await adminAudit(db, admin, { action: "admin.denied", permission: "transaction.correct.approve", entityType: "admin_approval", entityId: a.id, shopId: a.shopId, result: "failed", metadata: { code: "SELF_APPROVAL" } });
     throw new AppError("FORBIDDEN", { reason: "self_approval" });
   }
-  // Claim the decision first (compare-and-set): two approvers cannot both execute.
+  // Claim the decision first (compare-and-set): two approvers cannot both execute. "executing" until the
+  // reversal exists (Phase 17): a crash in between is finished by recoverExecutingCorrections, same key.
   const claimed = await db
     .update(adminApprovals)
-    .set({ decidedBy: admin.userId, decidedAt: new Date(), decisionNote: note?.slice(0, 500) ?? null, status: "executed" })
+    .set({ decidedBy: admin.userId, decidedAt: new Date(), decisionNote: note?.slice(0, 500) ?? null, status: "executing" })
     .where(and(eq(adminApprovals.id, a.id), eq(adminApprovals.status, "pending")))
     .returning({ id: adminApprovals.id });
   if (!claimed.length) throw new AppError("CONFLICT", { reason: "decided_meanwhile" });
@@ -265,7 +267,7 @@ export async function approveCorrection(db: Db, actor: Actor, approvalId: string
       "admin_correction",
     );
     const out = { reversalId: result.transaction.id, reference: result.transaction.reference, replacementReference: result.replacement?.reference ?? null };
-    await db.update(adminApprovals).set({ result: out }).where(eq(adminApprovals.id, a.id));
+    await db.update(adminApprovals).set({ status: "executed", result: out }).where(and(eq(adminApprovals.id, a.id), eq(adminApprovals.status, "executing")));
     await adminAudit(db, admin, {
       action: "admin.correction_approved",
       permission: "transaction.correct.approve",
@@ -282,6 +284,41 @@ export async function approveCorrection(db: Db, actor: Actor, approvalId: string
     await adminAudit(db, admin, { action: "admin.correction_failed", permission: "transaction.correct.approve", entityType: "ledger_transaction", entityId: a.targetId, shopId: a.shopId, result: "failed", metadata: { approvalId: a.id, code } });
     throw e;
   }
+}
+
+/**
+ * Recovery (finance job): an approved correction whose process died between
+ * the claim and the reversal is executed again with the SAME operation id
+ * (the approval id): the ledger either posts it once or replays it.
+ */
+export async function recoverExecutingCorrections(db: Db, opts: { olderThanMs?: number } = {}) {
+  const stuck = await db
+    .select()
+    .from(adminApprovals)
+    .where(and(eq(adminApprovals.kind, "transaction_correction"), eq(adminApprovals.status, "executing"), lt(adminApprovals.decidedAt, new Date(Date.now() - (opts.olderThanMs ?? 300_000)))))
+    .limit(20);
+  let recovered = 0;
+  for (const a of stuck) {
+    const p = a.payload as { kind: CorrectionReason; replacementAmountMinor: number | null };
+    try {
+      const ctx = await correctionContext(db, a.shopId!, a.decidedBy!, randomUUID());
+      const result = await reverseTransaction(
+        db,
+        ctx,
+        a.targetId,
+        { reason: p.kind, comment: `KREDI correction: ${a.reason}`.slice(0, 200), operationId: a.id, ...(p.replacementAmountMinor ? { replacementAmountMinor: p.replacementAmountMinor } : {}) },
+        "admin_correction",
+      );
+      const out = { reversalId: result.transaction.id, reference: result.transaction.reference, replacementReference: result.replacement?.reference ?? null, recovered: true };
+      await db.update(adminApprovals).set({ status: "executed", result: out }).where(and(eq(adminApprovals.id, a.id), eq(adminApprovals.status, "executing")));
+      await writeAudit(db, { shopId: a.shopId, actorUserId: null, action: "admin.correction_recovered", entityType: "admin_approval", entityId: a.id, metadata: { reference: out.reference } });
+      recovered++;
+    } catch (e) {
+      const code = e instanceof AppError ? e.code : "INTERNAL";
+      await db.update(adminApprovals).set({ status: "failed", result: { error: code, recovered: true } }).where(and(eq(adminApprovals.id, a.id), eq(adminApprovals.status, "executing")));
+    }
+  }
+  return { checked: stuck.length, recovered };
 }
 
 export async function rejectCorrection(db: Db, actor: Actor, approvalId: string, note: string) {
@@ -304,7 +341,7 @@ export async function listCorrections(db: Db, actor: Actor, status?: string) {
   return db
     .select()
     .from(adminApprovals)
-    .where(and(eq(adminApprovals.kind, "transaction_correction"), status ? eq(adminApprovals.status, status) : inArray(adminApprovals.status, ["pending", "executed", "rejected", "failed", "expired", "cancelled"])))
+    .where(and(eq(adminApprovals.kind, "transaction_correction"), status ? eq(adminApprovals.status, status) : inArray(adminApprovals.status, ["pending", "executing", "executed", "rejected", "failed", "expired", "cancelled"])))
     .orderBy(desc(adminApprovals.requestedAt))
     .limit(100);
 }

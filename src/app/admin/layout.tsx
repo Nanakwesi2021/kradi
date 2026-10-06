@@ -15,6 +15,7 @@ const NAV: { href: string; key: TKey; permission?: AdminPermission }[] = [
   { href: "/admin/transactions", key: "admin.navTransactions", permission: "transaction.view" },
   { href: "/admin/corrections", key: "admin.navCorrections", permission: "transaction.view" },
   { href: "/admin/payments", key: "admin.navPayments", permission: "payment.view" },
+  { href: "/admin/finance", key: "fin.nav", permission: "finance.view" },
   { href: "/admin/notifications", key: "admin.navNotifications", permission: "notification.view" },
   { href: "/admin/sync", key: "admin.navSync", permission: "sync.view" },
   { href: "/admin/support", key: "admin.navSupport", permission: "support.view" },

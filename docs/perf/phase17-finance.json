@@ -1,0 +1,87 @@
+{
+  "measuredAt": "2026-10-06T00:44:44.406Z",
+  "environment": {
+    "postgres": "PostgreSQL 16.15 (Homebrew) on x86_64-apple-darwin23.6.0, compiled by Apple clang version 16.0.0 (clang-1600.0.26.6), 64-bit",
+    "node": "v24.14.1",
+    "poolMax": 20,
+    "provider": "sandbox (in-database, no network)"
+  },
+  "payments": {
+    "count": 2000,
+    "concurrency": 50,
+    "wallMs": 48777,
+    "throughputPerSec": 41,
+    "initiateMs": {
+      "n": 2000,
+      "p50": 546.2,
+      "p95": 738,
+      "p99": 832,
+      "max": 1079
+    },
+    "webhookVerifyAndPostMs": {
+      "n": 2000,
+      "p50": 563.7,
+      "p95": 782.6,
+      "p99": 974,
+      "max": 1148.2
+    },
+    "succeeded": 2000,
+    "posted": 2000,
+    "ledgerRows": 2000
+  },
+  "duplicateWebhooks": {
+    "sent": 100,
+    "outcomes": {
+      "accepted": 1,
+      "duplicate": 99
+    },
+    "ledgerRows": 1
+  },
+  "concurrentRefunds": {
+    "requests": 20,
+    "fulfilled": 20,
+    "refundRows": 1,
+    "completed": 1,
+    "reversals": 1,
+    "providerRefundedMinor": 7777,
+    "paymentStatus": "refunded"
+  },
+  "journal": {
+    "ms": 9699,
+    "payments": 2001,
+    "refunds": 1,
+    "posted": 2002
+  },
+  "reconciliation": {
+    "ms": 2969,
+    "status": "matched",
+    "kredi": 2002,
+    "provider": 2002,
+    "matched": 2002,
+    "exceptions": 0,
+    "differenceMinor": 0
+  },
+  "settlement": {
+    "ms": 17699,
+    "reports": 1,
+    "items": 2002,
+    "gross": 5510930,
+    "fees": 338093,
+    "net": 5172837,
+    "status": "settled",
+    "reconciliation": "matched"
+  },
+  "trialBalance": {
+    "ms": 16,
+    "balanced": true,
+    "debits": 11037414,
+    "credits": 11037414,
+    "accounts": 160,
+    "openReceivable": 0
+  },
+  "integrity": {
+    "ms": 102,
+    "newFindings": 0,
+    "checks": 16
+  }
+}

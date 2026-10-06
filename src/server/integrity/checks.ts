@@ -149,6 +149,95 @@ export const CHECKS: Record<string, { severity: Severity; run: (db: Executor, si
         )
       ).map((r) => ({ check: "shop_region_scope", severity: "high", shopId: r.id, entityType: "shop", entityId: r.id, detail: { regionMerchantId: r.region_merchant } })),
   },
+  // ---- Phase 17 financial invariants (docs/FINANCIAL_INTEGRITY.md)
+  /** Clearing journal: Σ debit = Σ credit per entry (also enforced at commit by a constraint trigger). */
+  journal_unbalanced: {
+    severity: "critical",
+    run: async (db) =>
+      (
+        await rows<{ id: string; d: string; c: string }>(
+          db,
+          sql`select e.id, coalesce(sum(l.amount_minor) filter (where l.side = 'debit'), 0)::text as d, coalesce(sum(l.amount_minor) filter (where l.side = 'credit'), 0)::text as c
+              from journal_entries e left join journal_lines l on l.entry_id = e.id
+              group by e.id having coalesce(sum(l.amount_minor) filter (where l.side = 'debit'), 0) <> coalesce(sum(l.amount_minor) filter (where l.side = 'credit'), 0) or count(l.id) < 2
+              limit 1000`,
+        )
+      ).map((r) => ({ check: "journal_unbalanced", severity: "critical", shopId: null, entityType: "journal_entry", entityId: r.id, detail: { debits: Number(r.d), credits: Number(r.c) } })),
+  },
+  /** Settlement batch totals = Σ items (gross, fees); net = gross − fees + adjustments is a DB CHECK. */
+  settlement_batch_totals: {
+    severity: "critical",
+    run: async (db) =>
+      (
+        await rows<{ id: string; gross: string; fees: string; ig: string; if: string; n: number; ic: number }>(
+          db,
+          sql`select b.id, b.gross_minor::text as gross, b.fees_minor::text as fees, coalesce(sum(i.gross_minor), 0)::text as ig, coalesce(sum(i.fee_minor), 0)::text as if, b.item_count as n, count(i.id)::int as ic
+              from settlement_batches b left join settlement_items i on i.batch_id = b.id
+              group by b.id having b.gross_minor <> coalesce(sum(i.gross_minor), 0) or b.fees_minor <> coalesce(sum(i.fee_minor), 0) or b.item_count <> count(i.id)
+              limit 1000`,
+        )
+      ).map((r) => ({ check: "settlement_batch_totals", severity: "critical", shopId: null, entityType: "settlement_batch", entityId: r.id, detail: { gross: Number(r.gross), fees: Number(r.fees), itemsGross: Number(r.ig), itemsFees: Number(r.if), itemCount: r.n, items: r.ic } })),
+  },
+  /** A settlement item attributed to a shop other than its payment's (tenant boundary in Domain D). */
+  settlement_item_tenant: {
+    severity: "critical",
+    run: async (db) =>
+      (
+        await rows<{ id: string; shop_id: string | null; pshop: string }>(
+          db,
+          sql`select i.id, i.shop_id, p.shop_id as pshop from settlement_items i join payments p on p.id = i.payment_id
+              where i.shop_id is distinct from p.shop_id or i.merchant_id is distinct from (select merchant_id from shops where id = p.shop_id) limit 1000`,
+        )
+      ).map((r) => ({ check: "settlement_item_tenant", severity: "critical", shopId: r.pshop, entityType: "settlement_item", entityId: r.id, detail: { itemShopId: r.shop_id } })),
+  },
+  /** Two payments claiming the same provider reference (one provider payment, two KREDI records). */
+  duplicate_provider_reference: {
+    severity: "critical",
+    run: async (db) =>
+      (
+        await rows<{ ref: string; provider: string; n: number; ids: string[] }>(
+          db,
+          sql`select provider_reference as ref, provider, count(*)::int as n, array_agg(id) as ids from payments where provider_reference is not null group by provider, provider_reference having count(*) > 1 limit 1000`,
+        )
+      ).map((r) => ({ check: "duplicate_provider_reference", severity: "critical", shopId: null, entityType: "provider_reference", entityId: `${r.provider}:${r.ref}`, detail: { payments: r.ids } })),
+  },
+  /** Refund completed at the provider but the ledger payment was not reversed (and not under review). */
+  refund_without_reversal: {
+    severity: "high",
+    run: async (db) =>
+      (
+        await rows<{ id: string; shop_id: string }>(
+          db,
+          sql`select r.id, p.shop_id from payment_refunds r join payments p on p.id = r.payment_id
+              where r.status = 'completed' and r.reversal_transaction_id is null and p.ledger_transaction_id is not null and p.ledger_status <> 'needs_review' limit 1000`,
+        )
+      ).map((r) => ({ check: "refund_without_reversal", severity: "high", shopId: r.shop_id, entityType: "payment_refund", entityId: r.id, detail: {} })),
+  },
+  /** Payment marked refunded without a completed refund record (or the reverse). */
+  refund_state_mismatch: {
+    severity: "high",
+    run: async (db) =>
+      (
+        await rows<{ id: string; shop_id: string; status: string }>(
+          db,
+          sql`select p.id, p.shop_id, p.status from payments p
+              where (p.status = 'refunded') <> exists (select 1 from payment_refunds r where r.payment_id = p.id and r.status = 'completed') limit 1000`,
+        )
+      ).map((r) => ({ check: "refund_state_mismatch", severity: "high", shopId: r.shop_id, entityType: "payment", entityId: r.id, detail: { status: r.status } })),
+  },
+  /** An approved correction or adjustment stuck between approval and execution for more than an hour. */
+  approval_stuck_executing: {
+    severity: "high",
+    run: async (db) =>
+      (await rows<{ id: string; shop_id: string | null; kind: string }>(db, sql`select id, shop_id, kind from admin_approvals where status = 'executing' and decided_at < now() - interval '1 hour' limit 1000`)).map((r) => ({
+        check: "approval_stuck_executing",
+        severity: "high",
+        shopId: r.shop_id,
+        entityType: "admin_approval",
+        entityId: r.id,
+        detail: { kind: r.kind },
+      })),
+  },
   /** Data quality: a ledger row dated more than a day in the future. */
   future_dated_transaction: {
     severity: "medium",

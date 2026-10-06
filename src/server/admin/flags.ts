@@ -17,6 +17,13 @@ import type { Actor } from "../auth/context";
  * tenant isolation, financial validation, ledger rules, or audit logging.
  */
 export const FLAGS = {
+  // ---- Phase 17 financial infrastructure: OFF by default (ARCHITECTURALLY_READY_NOT_ACTIVATED).
+  finance_infrastructure: {
+    description:
+      "Provider statement import, payment and settlement reconciliation, settlement batches and the clearing journal (src/server/finance). Platform-wide. Sandbox provider only until a real provider is approved; never moves money.",
+    default: false,
+    scope: ["platform"] as const,
+  },
   online_payments: {
     description: "Customers can start an online payment (needs a configured provider). Enforced in initiatePayment.",
     default: true,

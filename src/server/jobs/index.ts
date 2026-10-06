@@ -3,7 +3,12 @@ import { and, eq, lt, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobRuns, webhookDeliveries } from "../db/schema";
 import { processNotifications } from "../domain/notifications";
-import { expireStalePayments } from "../domain/payments";
+import { expireStalePayments, processOpenRefunds, recoverUnpostedPayments } from "../domain/payments";
+import { recoverExecutingCorrections } from "../admin/transactions";
+import { isEnabled } from "../admin/flags";
+import { releaseStaleIdempotency } from "../finance/idempotency";
+import { dailyPaymentReconciliation } from "../finance/reconciliation";
+import { detectDelayedSettlements, importSettlements, postPaymentJournal, recoverExecutingAdjustments } from "../finance/settlement";
 import { processWebhookDeliveries } from "../webhooks/engine";
 import { runIntegrityChecks } from "../integrity/checks";
 import { runAnomalyDetection } from "../intelligence/anomalies";
@@ -35,6 +40,9 @@ const DEFINITIONS: Record<JobName, (db: Db, opts: { full?: boolean }) => Promise
   notifications: (db) =>
     steps([
       ["payments", () => expireStalePayments(db)],
+      // Phase 17 recovery (always on): verified payments not yet posted, refunds left mid-way.
+      ["paymentPostingRecovery", () => recoverUnpostedPayments(db)],
+      ["refunds", () => processOpenRefunds(db)],
       ["notifications", () => processNotifications(db)],
       // Exports requested while no request-scoped worker ran (restart, crash) are picked up here.
       ["exports", () => processExportJobs(db)],
@@ -55,6 +63,26 @@ const DEFINITIONS: Record<JobName, (db: Db, opts: { full?: boolean }) => Promise
       .where(and(eq(jobRuns.job, "integrity"), eq(jobRuns.status, "succeeded")));
     const since = new Date(Math.max(Date.now() - 86_400_000, (last?.at ? new Date(last.at).getTime() : 0) - 10 * 60_000));
     return runIntegrityChecks(db, { since });
+  },
+  finance: async (db) => {
+    const always = await steps([
+      ["corrections", () => recoverExecutingCorrections(db)],
+      ["adjustments", () => recoverExecutingAdjustments(db)],
+      ["idempotency", () => releaseStaleIdempotency(db)],
+    ]);
+    // Domain C/D infrastructure: flag-gated, sandbox provider only until approved (ARCHITECTURALLY_READY_NOT_ACTIVATED).
+    if (!(await isEnabled(db, "finance_infrastructure"))) return { ...always, infrastructure: "disabled" };
+    const now = new Date();
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    return {
+      ...always,
+      ...(await steps([
+        ["paymentJournal", () => postPaymentJournal(db)],
+        ["settlements", () => importSettlements(db, new Date(dayStart.getTime() - 3 * 86_400_000), new Date(dayStart.getTime() + 86_400_000))],
+        ["paymentReconciliation", () => dailyPaymentReconciliation(db, now)],
+        ["delayedSettlements", () => detectDelayedSettlements(db, now)],
+      ])),
+    };
   },
   maintenance: (db) =>
     steps([

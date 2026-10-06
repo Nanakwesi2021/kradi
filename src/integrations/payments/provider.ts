@@ -59,6 +59,40 @@ export interface CreatePaymentRequest {
   expiresAt: Date;
 }
 
+/** One line of the provider's statement (Phase 17 §13–§14): what the provider says happened. */
+export interface ProviderStatementLine {
+  providerTxnId: string;
+  kind: "payment" | "refund" | "fee" | "adjustment" | "chargeback";
+  /** The payment's provider reference this line belongs to. */
+  providerReference: string | null;
+  amountMinor: number;
+  currency: string;
+  status: string;
+  occurredAt: string;
+  settlementReference: string | null;
+}
+
+/** A provider settlement (payout) report: gross − fees + adjustments = net. */
+export interface ProviderSettlementReport {
+  settlementRef: string;
+  settlementDate: string; // YYYY-MM-DD
+  currency: string;
+  grossMinor: number;
+  feesMinor: number;
+  adjustmentsMinor: number;
+  netMinor: number;
+  status: "pending" | "paid" | "failed";
+  items: { providerTxnId: string; kind: "payment" | "refund"; providerReference: string | null; grossMinor: number; feeMinor: number }[];
+}
+
+/**
+ * Contract (Phase 17 §13). Mapping to the spec's operation names:
+ * createPayment; getPayment (= verifyPayment: the authoritative read);
+ * refund (= refundPayment, idempotent by key); getRefund; parseWebhook
+ * (= verifyWebhook + normalizeWebhook: verified signature and freshness,
+ * normalized event); listTransactions + listSettlements (= reconcileTransactions
+ * input). The core never sees provider-specific formats.
+ */
 export interface PaymentProviderAdapter {
   readonly name: string;
   /** True for sandbox/test environments: the UI says "TEST MODE". */
@@ -66,8 +100,13 @@ export interface PaymentProviderAdapter {
   createPayment(req: CreatePaymentRequest): Promise<{ reference: string; checkoutUrl: string | null; status: ProviderPaymentStatus }>;
   getPayment(reference: string): Promise<ProviderPayment | null>;
   parseWebhook(rawBody: string, headers: Headers, now?: Date): WebhookParse;
-  /** Absent when the provider has no refund API. */
-  refund?(reference: string, amountMinor: number, idempotencyKey: string): Promise<{ refundReference: string; status: "succeeded" | "pending" | "failed" }>;
+  /** Absent when the provider has no refund API. Same idempotency key → same refund, never a second one. */
+  refund?(reference: string, amountMinor: number, idempotencyKey: string): Promise<{ refundReference: string | null; status: "succeeded" | "pending" | "failed" }>;
+  getRefund?(refundReference: string): Promise<{ status: "succeeded" | "pending" | "failed"; amountMinor: number } | null>;
+  /** Statement lines that occurred in [from, to). Absent: reconciliation against the provider is NOT CONFIGURED. */
+  listTransactions?(from: Date, to: Date): Promise<ProviderStatementLine[]>;
+  /** Settlement reports dated in [from, to). Absent: settlement import NOT CONFIGURED. */
+  listSettlements?(from: Date, to: Date): Promise<ProviderSettlementReport[]>;
 }
 
 let override: PaymentProviderAdapter | null | undefined;
@@ -93,6 +132,9 @@ export function resilient(p: PaymentProviderAdapter): PaymentProviderAdapter {
     getPayment: (ref) => guard("get", () => p.getPayment(ref)),
     parseWebhook: (raw, headers, now) => p.parseWebhook(raw, headers, now),
     ...(p.refund ? { refund: (ref: string, amount: number, key: string) => guard("refund", () => p.refund!(ref, amount, key)) } : {}),
+    ...(p.getRefund ? { getRefund: (ref: string) => guard("get_refund", () => p.getRefund!(ref)) } : {}),
+    ...(p.listTransactions ? { listTransactions: (from: Date, to: Date) => guard("list_transactions", () => p.listTransactions!(from, to)) } : {}),
+    ...(p.listSettlements ? { listSettlements: (from: Date, to: Date) => guard("list_settlements", () => p.listSettlements!(from, to)) } : {}),
   };
 }
 

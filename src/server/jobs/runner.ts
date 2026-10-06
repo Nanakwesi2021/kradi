@@ -21,6 +21,7 @@ export const JOBS = {
   intelligence: { everySec: 900, timeoutMs: 600_000 },
   integrity: { everySec: 900, timeoutMs: 600_000 },
   maintenance: { everySec: 3_600, timeoutMs: 600_000 },
+  finance: { everySec: 900, timeoutMs: 600_000 },
 } as const;
 export type JobName = keyof typeof JOBS;
 

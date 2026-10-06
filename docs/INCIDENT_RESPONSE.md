@@ -48,3 +48,26 @@ Every SEV-1 and SEV-2 incident requires a formal blameless post-mortem covering:
 2. Root Cause Analysis (5 Whys methodology).
 3. Financial Ledger Verification (automated query proof of zero discrepancy).
 4. Action Items & Owners (preventative lints, test cases, or schema constraints).
+
+---
+
+## 5. Active Security Breach Playbook (Phase 15 Addition)
+
+In the event of an active security breach (e.g., unauthorized access, data exfiltration, or suspected compromised infrastructure):
+
+### 5.1 Containment
+**Immediate actions to stop the bleeding:**
+- **P1 (Ledger/DB Breach)**: Execute a complete rotation of all cloud provider secrets (`DATABASE_URL`, API Keys).
+- **P2 (Tenant-Specific Breach)**: Suspend the affected Merchant ID (`status = 'suspended'`), instantly revoking all associated staff tokens via `loadMerchantContext`.
+- **API Keys Leaked**: Revoke the keys via the Developer Dashboard or database intervention.
+- **DO NOT delete audit logs**: Preserve all forensic evidence.
+
+### 5.2 Eradication & Recovery
+- Identify the root cause (e.g., a specific vulnerable endpoint).
+- Develop and deploy a hotfix container image to production.
+- Verify the vulnerability is no longer exploitable.
+- Re-enable suspended accounts or rotate credentials for affected users.
+- For financial tampering, execute a Point-in-Time Recovery (PITR) followed by offline sync reconciliation (see `DISASTER_RECOVERY.md`).
+
+### 5.3 Regulatory Reporting
+- Report P1 and P2 incidents involving customer data to the CNDP (Moroccan Data Protection Authority) as required by Law 09-08 within the mandated window.

@@ -39,7 +39,7 @@ export default async function Health() {
               cell: (r) => (
                 <span className="mono cap">
                   {Object.entries(r.signals)
-                    .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join("+") || "—" : (v ?? "—")}`)
+                    .map(([k, v]) => `${k}=${v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v)}`)
                     .join(" · ")}
                 </span>
               ),

@@ -73,6 +73,17 @@ export const THRESHOLDS = {
   notificationFailures: 10,
   /** Refused sync operations for one shop in 24h. */
   syncRefusalsPerShop: 10,
+  // ---- Phase 17 financial risk signals (docs/FINANCIAL_RISK_ENGINE.md). Evidence only, never actions.
+  /** Refunds requested by one shop in 24h. */
+  refundsPerShopDay: 3,
+  /** Payment attempts on one customer account in 1h (rapid retries). */
+  paymentAttemptsPerAccountHour: 4,
+  /** Manual settlement adjustments requested in 24h, platform-wide. */
+  adjustmentsPerDay: 3,
+  /** Ledger replays (same operation id resubmitted) for one shop in 1h: a retry storm. */
+  replaysPerShopHour: 20,
+  /** Offline operations synced more than this many days after they were recorded. */
+  offlineBackdatedDays: 7,
 } as const;
 
 interface Finding {
@@ -452,7 +463,119 @@ const syncRefusals: Detector = async (db, now) => {
   }));
 };
 
+// ---------------------------------------------------------------- financial risk (Phase 17 §29–§30)
+
+const rowsOf = async <T,>(db: Db, q: ReturnType<typeof sql>) => ((await db.execute(q)) as unknown as { rows: T[] }).rows;
+
+const refundBurst: Detector = async (db, now) => {
+  const since = new Date(now.getTime() - 24 * HOUR);
+  const rows = await rowsOf<{ shop_id: string; n: number; minor: string }>(
+    db,
+    sql`select p.shop_id, count(*)::int as n, coalesce(sum(r.amount_minor), 0)::text as minor from payment_refunds r join payments p on p.id = r.payment_id
+        where r.created_at >= ${iso(since)}::timestamptz and r.created_at <= ${iso(now)}::timestamptz group by p.shop_id having count(*) >= ${THRESHOLDS.refundsPerShopDay}`,
+  );
+  return rows.map((r) => ({
+    category: "payments",
+    rule: "refund_burst",
+    severity: "medium",
+    shopId: r.shop_id,
+    subjectType: "shop",
+    subjectId: r.shop_id,
+    dedupeKey: `refund_burst:${r.shop_id}:${dayBucket(now)}`,
+    what: `${r.n} refunds (${mad(Number(r.minor))} MAD) were requested by this shop in 24 hours.`,
+    why: `At least ${THRESHOLDS.refundsPerShopDay} refunds in a day is unusual for one shop.`,
+    evidence: { refunds: r.n, amountMinor: Number(r.minor), windowStart: iso(since) },
+    nextStep: "Check the refunds with the merchant (Payments). Refunds are provider-confirmed and audited; nothing is blocked automatically.",
+  }));
+};
+
+const paymentRetryBurst: Detector = async (db, now) => {
+  const since = new Date(now.getTime() - HOUR);
+  const rows = await rowsOf<{ account_id: string; shop_id: string; n: number }>(
+    db,
+    sql`select p.account_id, p.shop_id, count(*)::int as n from payment_attempts a join payments p on p.id = a.payment_id
+        where a.created_at >= ${iso(since)}::timestamptz and a.created_at <= ${iso(now)}::timestamptz group by p.account_id, p.shop_id having count(*) >= ${THRESHOLDS.paymentAttemptsPerAccountHour}`,
+  );
+  return rows.map((r) => ({
+    category: "payments",
+    rule: "payment_retry_burst",
+    severity: "low",
+    shopId: r.shop_id,
+    subjectType: "customer_account",
+    subjectId: r.account_id,
+    dedupeKey: `payment_retry_burst:${r.account_id}:${hourBucket(now)}`,
+    what: `${r.n} online payment attempts on one customer account within an hour.`,
+    why: "Rapid retries can mean a failing card, a confused customer, or card testing.",
+    evidence: { attempts: r.n, windowStart: iso(since) },
+    nextStep: "Look at the attempts' provider statuses. No customer is refused or scored because of this signal.",
+  }));
+};
+
+const adjustmentVolume: Detector = async (db, now) => {
+  const since = new Date(now.getTime() - 24 * HOUR);
+  const [r] = await rowsOf<{ n: number; minor: string }>(db, sql`select count(*)::int as n, coalesce(sum(abs(amount_minor)), 0)::text as minor from settlement_adjustments where source = 'manual' and created_at >= ${iso(since)}::timestamptz and created_at <= ${iso(now)}::timestamptz`);
+  if (!r || r.n < THRESHOLDS.adjustmentsPerDay) return [];
+  return [
+    {
+      category: "reconciliation",
+      rule: "adjustment_volume",
+      severity: "high",
+      dedupeKey: `adjustment_volume:${dayBucket(now)}`,
+      what: `${r.n} manual settlement adjustments (${mad(Number(r.minor))} MAD in absolute value) in 24 hours.`,
+      why: `More than ${THRESHOLDS.adjustmentsPerDay - 1} manual adjustments a day is unusual; adjustments explain differences and should be rare.`,
+      evidence: { adjustments: r.n, absAmountMinor: Number(r.minor), windowStart: iso(since) },
+      nextStep: "Review who requested and approved each adjustment (finance audit). Adjustments never change provider records or the credit ledger.",
+    },
+  ];
+};
+
+const replayStorm: Detector = async (db, now) => {
+  const since = new Date(now.getTime() - HOUR);
+  const rows = await rowsOf<{ shop_id: string; n: number }>(db, sql`select shop_id, count(*)::int as n from audit_logs where action = 'transaction.replayed' and created_at >= ${iso(since)}::timestamptz and created_at <= ${iso(now)}::timestamptz and shop_id is not null group by shop_id having count(*) >= ${THRESHOLDS.replaysPerShopHour}`);
+  return rows.map((r) => ({
+    category: "transaction",
+    rule: "duplicate_financial_requests",
+    severity: "low",
+    shopId: r.shop_id,
+    subjectType: "shop",
+    subjectId: r.shop_id,
+    dedupeKey: `duplicate_financial_requests:${r.shop_id}:${hourBucket(now)}`,
+    what: `${r.n} money operations from this shop were sent again with an id already posted, within an hour.`,
+    why: "Each replay was answered with the original transaction (no double posting); this many usually means a device or network retry loop.",
+    evidence: { replays: r.n, windowStart: iso(since) },
+    nextStep: "Check the shop's devices (Sync). No money effect: every replay returned the original.",
+  }));
+};
+
+const offlineBackdated: Detector = async (db, now) => {
+  const since = new Date(now.getTime() - 24 * HOUR);
+  const rows = await rowsOf<{ shop_id: string; n: number; max_days: number }>(
+    db,
+    sql`select shop_id, count(*)::int as n, max(extract(epoch from (created_at - client_recorded_at)) / 86400)::int as max_days from ledger_transactions
+        where created_at >= ${iso(since)}::timestamptz and created_at <= ${iso(now)}::timestamptz and client_recorded_at is not null
+          and created_at - client_recorded_at > make_interval(days => ${THRESHOLDS.offlineBackdatedDays}) group by shop_id`,
+  );
+  return rows.map((r) => ({
+    category: "transaction",
+    rule: "offline_backdated",
+    severity: "low",
+    shopId: r.shop_id,
+    subjectType: "shop",
+    subjectId: r.shop_id,
+    dedupeKey: `offline_backdated:${r.shop_id}:${dayBucket(now)}`,
+    what: `${r.n} offline operations reached the server more than ${THRESHOLDS.offlineBackdatedDays} days after they were recorded (up to ${r.max_days} days).`,
+    why: "Long offline periods are allowed (authority is re-checked at sync), but very old operations deserve a look.",
+    evidence: { operations: r.n, maxDays: r.max_days },
+    nextStep: "Confirm with the merchant that the device was offline that long. Each operation was authorized against the current role, shop status and device status when it synced.",
+  }));
+};
+
 export const DETECTORS: Record<string, Detector> = {
+  refund_burst: refundBurst,
+  payment_retry_burst: paymentRetryBurst,
+  adjustment_volume: adjustmentVolume,
+  duplicate_financial_requests: replayStorm,
+  offline_backdated: offlineBackdated,
   large_transaction: largeTransactions,
   credit_burst: creditBursts,
   reversal_rate: reversalRate,

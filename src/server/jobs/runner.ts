@@ -22,6 +22,8 @@ export const JOBS = {
   integrity: { everySec: 900, timeoutMs: 600_000 },
   maintenance: { everySec: 3_600, timeoutMs: 600_000 },
   finance: { everySec: 900, timeoutMs: 600_000 },
+  /** Phase 20: low-stock scan, automations, imports. Does nothing for a shop without commerce. */
+  commerce: { everySec: 300, timeoutMs: 280_000 },
 } as const;
 export type JobName = keyof typeof JOBS;
 

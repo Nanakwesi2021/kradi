@@ -25,6 +25,8 @@ const REASON_KEY: Record<string, TKey> = {
   wrong_customer: "success.reasonWrongCustomer",
   duplicate: "success.reasonDuplicate",
   other: "success.reasonOther",
+  provider_refund: "success.reasonProviderRefund",
+  sale_return: "success.reasonSaleReturn",
 };
 
 const MESSAGE: Record<MessageState, { key: TKey; tone: "pay" | "sync" | "err" | "neutral" }> = {

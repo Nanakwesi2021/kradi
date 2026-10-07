@@ -23,6 +23,9 @@ import { formatMoney } from "@/lib/money";
 import { formatPhoneDisplay } from "@/lib/phone";
 import { uuid } from "@/lib/validation";
 import { customerFacts } from "@/server/intelligence/insights";
+import { commerceState } from "@/server/commerce/config";
+import { customer360 } from "@/server/commerce/crm";
+import { CustomerCrm } from "@/features/commerce/CustomerCrm";
 
 export const generateMetadata = pageTitle("titles.customer");
 
@@ -39,6 +42,9 @@ export default async function CustomerProfile({ params }: { params: Promise<{ id
     customerFacts(db, ctx, a.id).catch(() => null),
   ]);
   await track(db, "customer_viewed", ctx);
+  // Phase 20 CRM panel: only when the shop activated CRM (progressive disclosure) and the role may keep notes.
+  const crmOn = can(ctx.role, "crm.notes") && (await commerceState(db, ctx.shop.merchantId, ctx.shop.id)).some((f) => f.feature === "crm" && f.usable);
+  const crm = crmOn ? await customer360(db, ctx, a.id) : null;
   const lastPayment = recent.items.find((x) => x.type === "payment");
   const active = a.status === "active";
   const restricted = a.status === "suspended";
@@ -205,6 +211,12 @@ export default async function CustomerProfile({ params }: { params: Promise<{ id
               ))}
             </div>
           </>
+        ) : null}
+        {crm ? (
+          <CustomerCrm
+            canManagers={can(ctx.role, "customer.update")}
+            data={{ accountId: a.id, tags: crm.profile.tags, segments: crm.profile.segments, notes: crm.interactions.map((n) => ({ id: n.id, category: n.category, body: n.body, visibility: n.visibility, createdAt: n.createdAt })), purchases: crm.purchases.length }}
+          />
         ) : null}
       </div>
     </>

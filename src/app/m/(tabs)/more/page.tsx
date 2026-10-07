@@ -45,6 +45,8 @@ export default async function More() {
   const t = await getT();
   const db = await getDb();
   const assistant = await isEnabled(db, "merchant_assistant", ctx.shop.id);
+  // Phase 20: commerce appears only where KREDI enabled it for this shop (progressive disclosure, §97).
+  const commerce = await isEnabled(db, "commerce_os", ctx.shop.id);
   const [shops, orgs] = await Promise.all([myShops(db, ctx), myOrganizations(db, ctx)]);
   // Progressive disclosure (§78): the organization console only once there is something to organise.
   const showOrg = orgs.some((o) => o.role !== "org_owner") || shops.length > 1 || (await hasMultiShopPlan(orgs.map((o) => o.merchantId)));
@@ -71,11 +73,14 @@ export default async function More() {
         ) : null}
         <div className="list">
           {showOrg ? <Item href="/org" icon="store" title={t("org.title")} sub={t("org.moreHelp")} /> : null}
+          {commerce ? <Item href="/m/more/commerce" icon="tag" title={t("com.title")} sub={t("com.moreSub")} /> : null}
+          {can(ctx.role, "marketplace.browse") ? <Item href="/m/marketplace" icon="store" title={"سوق الخدمات · Marketplace"} sub={"Fournisseurs, logistique, TPE & services"} /> : null}
           {can(ctx.role, "reports.read") ? <Item href="/m/more/reports" icon="chart" title={t("more.reports")} sub={t("more.reportsHelp")} /> : null}
           {can(ctx.role, "staff.manage") ? <Item href="/m/more/team" icon="users" title={t("more.team")} /> : null}
           {can(ctx.role, "shop.settings") ? <Item href="/m/more/rules" icon="sliders" title={t("more.creditRules")} /> : null}
           {can(ctx.role, "shop.settings") ? <Item href="/m/more/reminders" icon="bell" title={t("intel.remTitle")} sub={t("intel.remMoreHelp")} /> : null}
           {can(ctx.role, "integrations.manage") ? <Item href="/m/more/developers" icon="cloud" title={t("dev.title")} sub={t("dev.moreSub")} /> : null}
+          {can(ctx.role, "customer.read") ? <Item href="/m/more/network" icon="users" title={t("net.title")} sub={t("net.moreSub")} /> : null}
           {assistant ? <Item href="/m/assistant" icon="help" title={t("assistant.title")} sub={t("assistant.moreHelp")} /> : null}
           <Item href="/m/more/payments" icon="card" title={t("more.payments")} />
           <Item href="/m/sync" icon="cloud" title={t("more.sync")} />

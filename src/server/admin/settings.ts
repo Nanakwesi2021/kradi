@@ -59,6 +59,11 @@ export const SETTINGS = {
     valid: (v: unknown) => typeof v === "string" && v.split(",").every((t) => (AI_TOOLS as readonly string[]).includes(t.trim())),
   },
   /** How long AI usage records (metadata only, never prompt text) are kept. */
+  /** Phase 18: predictions are derived data; deleted after this many days. */
+  intelligence_prediction_retention_days: {
+    default: 365,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 30 && (v as number) <= 730,
+  },
   ai_usage_retention_days: {
     default: 90,
     valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 7 && (v as number) <= 400,
@@ -93,6 +98,38 @@ export const SETTINGS = {
   finance_fee_tolerance_minor: {
     default: 0,
     valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10_000,
+  },
+  // ---- Phase 20 commerce: platform defaults and ceilings. An organization or shop may set a
+  // stricter value in commerce_settings, never a looser one (src/server/commerce/config.ts).
+  /** Commerce features included when a merchant has no subscription (Phase 10 collection is not built). Comma list. */
+  commerce_implicit_plan_features: {
+    default: "pos,inventory,crm,cash",
+    valid: (v: unknown) => typeof v === "string" && v.split(",").every((f) => f === "" || ["pos", "inventory", "procurement", "crm", "cash", "orders", "automation"].includes(f.trim())),
+  },
+  /** Largest manual discount a manager may give on one sale, in basis points of the subtotal (ceiling). */
+  commerce_max_manual_discount_bp: {
+    default: 2000,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5000,
+  },
+  /** Purchase orders at or above this total need a second person's approval (0 = every order). Ceiling for organizations. */
+  commerce_po_approval_threshold_minor: {
+    default: 500_000,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1_000_000_000,
+  },
+  /** Cash session variance (absolute) at or above this needs a manager's review. Ceiling for organizations. */
+  commerce_cash_variance_review_minor: {
+    default: 5_000,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10_000_000,
+  },
+  /** Stock count lines whose value difference (at cost) reaches this need a reviewer other than the counter. */
+  commerce_count_approval_value_minor: {
+    default: 20_000,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000_000,
+  },
+  /** Enterprise reports: longest date range in days (bounded queries, §53). */
+  commerce_report_max_days: {
+    default: 92,
+    valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 366,
   },
 } as const;
 export type SettingKey = keyof typeof SETTINGS;

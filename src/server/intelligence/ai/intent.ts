@@ -18,6 +18,8 @@ export type Intent =
   | { kind: "daily_summary" }
   | { kind: "howto"; topic: HowtoTopic }
   | { kind: "record_payment"; amountMinor: number; customer: string }
+  /** Phase 18 §33: "how much money do I have?" has several true answers; ask, never guess. */
+  | { kind: "money_ambiguous" }
   | { kind: "unknown" };
 
 const HOWTO = /\b(how (do|can|to|should)|comment (je|on|faire|ajouter|enregistrer|scanner|envoyer))\b|كيفاش|كيف/i;
@@ -34,10 +36,13 @@ const PREP = /(?:^|\s)(?:from|for|by|de|pour|par|من|ديال)\s+/gi;
 const AMOUNT = /(\d{1,9}(?:[.,]\d{1,2})?)\s*(?:mad|dh|dhs|dirhams?|درهم|دراهم)?/i;
 
 const RECENT_PAYMENTS = /\b(recent|last|latest|derniers?|dernières?|récents?)\b.*\b(payments?|repayments?|paiements?|versements?)\b|آخر (المدفوعات|الأداءات|الخلاص)/i;
+/** "Who hasn't paid?" is the opposite of "who paid": checked before COLLECTED (Phase 18 golden set). */
+const NOT_PAID = /\b(haven'?t|hasn'?t|have not|has not|did not|didn'?t) (yet )?(paid|repaid)\b|\bpas (encore )?(payé|rembours)|n['’]ont pas (encore )?(payé|rembours)|ما خلصوش|ما خلصش|ما خلّصوش|لم يدفعوا|لم يسددوا/i;
 const COLLECTED = /\b(collect(ed)?|received|repaid|repayments?|got paid|payments? (received|in)|encaiss\w*|reçu|recu|rembours\w*|paiements? reçus)\b|استخلص|خلصو|خلصوني|تخلّص|تخلص|توصلت|المدفوعات|السداد|الأداءات/i;
-const CREDIT_GIVEN = /\b(credit (given|recorded|lent)|lent|gave (on )?credit|crédits? (donnés?|accordés?|enregistrés?)|prêté)\b|كريدي اللي عطيت|سلفت|عطيت كريدي/i;
+const CREDIT_GIVEN = /\b(credit (given|recorded|lent)|credit did i (give|record)|lent|gave (on )?credit|crédits? (donnés?|accordés?|enregistrés?)|prêté)\b|كريدي اللي عطيت|سلفت|عطيت كريدي/i;
 const OUTSTANDING = /\b(owe|owes|owing|outstanding|unpaid|debts?|doivent|doit|impayés?|reste à payer|dettes?|crédit en cours|encours)\b|مدينين|كيتسالو|الديون|ما خلصوش|مازال|باقي عليهم|عليه الفلوس|عليهم الفلوس|كريدي/i;
-const SUMMARY = /\b(what happened|summary|summarise|summarize|résumé|bilan|quoi de neuf|today's activity)\b|ملخص|شنو وقع|اش وقع|ماذا حدث/i;
+const SUMMARY = /\b(what happened|summary|summarise|summarize|bilan|quoi de neuf|today's activity)\b|\brésumé(?![a-zà-ÿ])|ملخص|شنو وقع|اش وقع|ماذا حدث/i;
+const MONEY_AMBIGUOUS = /\bhow much money (do i have|have i got|have i)\b|\b(my money|my balance)\b|combien d['’]argent (j['’]ai|ai-je|est-ce que j['’]ai)|\b(mon argent|mon solde)\b|شحال عندي (من |ديال )?(ال)?فلوس|فلوسي|رصيدي|كم لدي من (ال)?مال/i;
 const WEEK = /\b(week|semaine|7 days|7 jours)\b|الأسبوع|السيمانة|سيمانة/i;
 const MONTH = /\b(month|mois|30 days|30 jours)\b|الشهر|هاد الشهر/i;
 
@@ -66,8 +71,11 @@ export function parseIntent(q: string): Intent {
   if (RECENT_PAYMENTS.test(q)) return { kind: "recent_payments" };
   if (SUMMARY.test(q)) return { kind: "daily_summary" };
   if (CREDIT_GIVEN.test(q)) return { kind: "credit_given", period: period(q) };
+  if (NOT_PAID.test(q)) return { kind: "outstanding" };
   if (COLLECTED.test(q)) return { kind: "collected", period: period(q) };
   if (OUTSTANDING.test(q)) return { kind: "outstanding" };
+  // Only when nothing more specific matched: merchant receivables, collections and (later) settlements are different numbers.
+  if (MONEY_AMBIGUOUS.test(q)) return { kind: "money_ambiguous" };
   return { kind: "unknown" };
 }
 

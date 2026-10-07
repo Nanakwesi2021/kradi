@@ -10,6 +10,7 @@ import { postCredit } from "@/server/domain/ledger";
 import { dispatchDomainEvents } from "@/server/domain/notifications";
 import { call, customerIn, freshDb, merchantWithShop, nextPhone, op, sessionCookieFor, staffOf, grantAdmin } from "../helpers";
 import { credit, device, makeOp, payment, serverTransport, type Chaos } from "./kit";
+import { SYNC_PROTOCOL } from "@/lib/sync-protocol";
 
 let db: Db;
 beforeEach(async () => {
@@ -43,7 +44,7 @@ describe("queue → sync → server validation → ledger (§1, §10, §15)", ()
     expect([rows[0]!.source, rows[0]!.clientOperationId, rows[0]!.reference]).toEqual(["offline_sync", o.operationId, after.result!.reference]);
     expect(after.result!.balanceAfterMinor).toBe(20_000);
     const [rec] = await db.select().from(syncOperations).where(eq(syncOperations.operationId, o.operationId));
-    expect([rec!.status, rec!.kind, rec!.receiveCount, rec!.protocolVersion]).toEqual(["applied", "credit", 1, 2]);
+    expect([rec!.status, rec!.kind, rec!.receiveCount, rec!.protocolVersion]).toEqual(["applied", "credit", 1, SYNC_PROTOCOL]);
   });
 });
 

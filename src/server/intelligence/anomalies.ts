@@ -84,6 +84,15 @@ export const THRESHOLDS = {
   replaysPerShopHour: 20,
   /** Offline operations synced more than this many days after they were recorded. */
   offlineBackdatedDays: 7,
+  // ---- Phase 19 network abuse signals (docs/NETWORK_SECURITY_AUDIT.md). Evidence only.
+  /** Connect invitations created by one shop in 1h (spam / harvesting). */
+  networkInvitationsPerShopHour: 30,
+  /** Rejected connect attempts (bad, expired, used tokens) by one person in 1h: probing. */
+  networkRejectedPerUserHour: 10,
+  /** Referrals sharing one device fingerprint or IP subnet in 7 days: farming. */
+  referralsPerFingerprintWeek: 3,
+  /** Partner calls refused for scope in 1h. */
+  partnerScopeDenialsHour: 10,
 } as const;
 
 interface Finding {
@@ -570,7 +579,102 @@ const offlineBackdated: Detector = async (db, now) => {
   }));
 };
 
+// ---------------------------------------------------------------- network (Phase 19)
+
+const networkInvitationSpam: Detector = async (db, now) => {
+  const rows = await db
+    .select({ shopId: auditLogs.shopId, n: sql<number>`count(*)::int` })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.action, "network.invitation_created"), gte(auditLogs.createdAt, new Date(now.getTime() - HOUR))))
+    .groupBy(auditLogs.shopId)
+    .having(sql`count(*) >= ${THRESHOLDS.networkInvitationsPerShopHour}`);
+  return rows.map((r) => ({
+    category: "security" as const,
+    rule: "network_invitation_spam",
+    severity: "medium" as const,
+    shopId: r.shopId,
+    subjectType: "shop",
+    subjectId: r.shopId ?? "unknown",
+    dedupeKey: `network_invitation_spam:${r.shopId}:${hourBucket(now)}`,
+    what: `One shop created ${r.n} connect invitations in the last hour.`,
+    why: `Threshold: ${THRESHOLDS.networkInvitationsPerShopHour} per hour (the hard limit is 60). Many invitations can mean spam or harvesting customer phone numbers.`,
+    evidence: { invitations: r.n },
+    nextStep: "Look at the shop's recent connections. Suspending its network membership is a separate admin action with a reason.",
+  }));
+};
+
+const networkConnectProbing: Detector = async (db, now) => {
+  const rows = await db
+    .select({ actor: auditLogs.actorUserId, n: sql<number>`count(*)::int` })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.action, "network.invitation_rejected"), gte(auditLogs.createdAt, new Date(now.getTime() - HOUR))))
+    .groupBy(auditLogs.actorUserId)
+    .having(sql`count(*) >= ${THRESHOLDS.networkRejectedPerUserHour}`);
+  return rows.map((r) => ({
+    category: "security" as const,
+    rule: "network_connect_probing",
+    severity: "medium" as const,
+    subjectType: "user",
+    subjectId: r.actor ?? "unknown",
+    dedupeKey: `network_connect_probing:${r.actor}:${hourBucket(now)}`,
+    what: `One person tried ${r.n} unusable connect links or QR codes in the last hour.`,
+    why: `Threshold: ${THRESHOLDS.networkRejectedPerUserHour} per hour. Repeated invalid tokens can mean guessing or replaying invitations.`,
+    evidence: { rejected: r.n },
+    nextStep: "Check the person's sessions. Rate limits already slow them; no account action follows automatically.",
+  }));
+};
+
+const referralFarming: Detector = async (db, now) => {
+  const since = new Date(now.getTime() - 7 * 24 * HOUR);
+  const rows = (
+    (await db.execute(sql`
+      select key, kind, count(*)::int as n, count(distinct referrer_merchant_id)::int as referrers
+      from (
+        select device_fingerprint as key, 'device' as kind, referrer_merchant_id from merchant_referrals where device_fingerprint is not null and created_at >= ${iso(since)}::timestamptz
+        union all
+        select ip_subnet as key, 'subnet' as kind, referrer_merchant_id from merchant_referrals where ip_subnet is not null and created_at >= ${iso(since)}::timestamptz
+      ) x group by key, kind having count(*) >= ${THRESHOLDS.referralsPerFingerprintWeek}`)) as unknown as { rows: { key: string; kind: string; n: number; referrers: number }[] }
+  ).rows;
+  return rows.map((r) => ({
+    category: "security" as const,
+    rule: "referral_farming",
+    severity: "low" as const,
+    subjectType: `referral_${r.kind}`,
+    subjectId: sha256(r.key).slice(0, 16),
+    dedupeKey: `referral_farming:${r.kind}:${sha256(r.key).slice(0, 16)}:${dayBucket(now)}`,
+    what: `${r.n} referrals in 7 days share one ${r.kind === "device" ? "device" : "network subnet"}.`,
+    why: `Threshold: ${THRESHOLDS.referralsPerFingerprintWeek}. Shared devices are normal in families and markets, so this is a prompt to look, not proof.`,
+    evidence: { referrals: r.n, distinctReferrers: r.referrers, kind: r.kind },
+    nextStep: "Review the referrals before any reward. Rewards are not activated (NETWORK_ECONOMICS.md).",
+  }));
+};
+
+const partnerScopeDenials: Detector = async (db, now) => {
+  const rows = await db
+    .select({ partner: auditLogs.entityId, n: sql<number>`count(*)::int` })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.action, "network.partner_denied"), gte(auditLogs.createdAt, new Date(now.getTime() - HOUR))))
+    .groupBy(auditLogs.entityId)
+    .having(sql`count(*) >= ${THRESHOLDS.partnerScopeDenialsHour}`);
+  return rows.map((r) => ({
+    category: "security" as const,
+    rule: "partner_scope_denials",
+    severity: "high" as const,
+    subjectType: "partner_app",
+    subjectId: r.partner ?? "unknown",
+    dedupeKey: `partner_scope_denials:${r.partner}:${hourBucket(now)}`,
+    what: `A partner was refused ${r.n} times for asking beyond its scopes in the last hour.`,
+    why: `Threshold: ${THRESHOLDS.partnerScopeDenialsHour}. A correct integration never asks for what it was not granted: a bug, or a compromised credential.`,
+    evidence: { denials: r.n },
+    nextStep: "Contact the partner's security contact. Suspension (revokes all tokens) is in Admin → Network, with a reason.",
+  }));
+};
+
 export const DETECTORS: Record<string, Detector> = {
+  network_invitation_spam: networkInvitationSpam,
+  network_connect_probing: networkConnectProbing,
+  referral_farming: referralFarming,
+  partner_scope_denials: partnerScopeDenials,
   refund_burst: refundBurst,
   payment_retry_burst: paymentRetryBurst,
   adjustment_volume: adjustmentVolume,

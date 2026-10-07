@@ -27,6 +27,8 @@ interface Reply {
   items?: { id: string; label: string; minor: number; at?: string; reference?: string }[];
   sources?: { type: string; id: string; reference?: string }[];
   candidates?: { id: string; name: string; balanceMinor: number }[];
+  /** Clarification: each option is a follow-up question, asked in the merchant's language. */
+  options?: { key: string }[];
   proposal?: Proposal;
   href?: string;
 }
@@ -121,6 +123,15 @@ export function Assistant() {
                       </li>
                     ))}
                   </ul>
+                ) : null}
+                {turn.reply.options?.length ? (
+                  <div role="group" aria-label={t("assistant.clarifyTitle")} className="row2" style={{ flexWrap: "wrap" }}>
+                    {turn.reply.options.map((o) => (
+                      <Button key={o.key} variant="ghost" onClick={() => void ask(t(o.key as TKey))} disabled={busy}>
+                        {t(o.key as TKey)}
+                      </Button>
+                    ))}
+                  </div>
                 ) : null}
                 {turn.reply.candidates?.length ? (
                   <ul className="list" style={{ listStyle: "none", padding: 0, margin: 0 }}>

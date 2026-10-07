@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/ui/States";
 import { getDb } from "@/server/db/client";
 import { listMyAccounts } from "@/server/domain/portal";
 import { getLocale, getT, requireActor, pageTitle } from "@/server/page";
+import { PendingConnect } from "@/features/network/ConnectFlow";
 import Link from "next/link";
 
 export const generateMetadata = pageTitle("titles.myAccount");
@@ -27,9 +28,13 @@ export default async function CustomerHome() {
         }
       />
       {accounts.length === 0 ? (
-        <EmptyState icon="store" title={t("cust.noAccount")} />
+        <>
+          <PendingConnect />
+          <EmptyState icon="store" title={t("cust.noAccount")} />
+        </>
       ) : (
         <div className="scroll">
+          <PendingConnect />
           <div className="list">
             {accounts.map((a) => (
               <CustomerRow key={a.id} href={`/c/a/${a.id}`} name={a.shopName} sub={t("cust.youOwe")} balanceMinor={a.balanceMinor} locale={locale} />

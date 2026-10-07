@@ -1,4 +1,9 @@
-# Financial risk engine (Phase 17 §29–§31, §33)
+# Financial risk engine (Phase 17 §29–§31, §33; Phase 18)
+
+> **Phase 18:**
+> - Signals by area, and the decision not to add a combined fraud score: [FRAUD_SIGNAL_ENGINE.md](FRAUD_SIGNAL_ENGINE.md).
+> - Reconciliation work-queue priority (`recon-priority/1`) and candidate matches (read-only): `src/server/finance/assist.ts`, Finance → Work queue.
+> - Repayment-delay estimates are internal and in SHADOW. They are never used for limits or credit decisions.
 
 Risk signals are **evidence for people**, produced by the deterministic Phase 12 detector (`src/server/intelligence/anomalies.ts`, `anomaly-rules/1`). They never block a customer, change a limit, reverse a transaction, or score a person.
 - No public credit score exists.

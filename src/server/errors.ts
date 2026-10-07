@@ -26,6 +26,8 @@ const STATUS: Record<ErrorCode, number> = {
   PAYMENT_INVALID_STATE: 409,
   /** A financial object (refund, settlement, reconciliation, exception, period) cannot make this move. */
   INVALID_STATE: 409,
+  NETWORK_INVITATION_INVALID: 422,
+  INSUFFICIENT_STOCK: 409,
   PAYMENT_PROVIDER_ERROR: 502,
   /** Client sync protocol outside what this server accepts (Phase 6 §52). */
   VERSION_MISMATCH: 426,

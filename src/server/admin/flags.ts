@@ -17,6 +17,33 @@ import type { Actor } from "../auth/context";
  * tenant isolation, financial validation, ledger rules, or audit logging.
  */
 export const FLAGS = {
+  // ---- Phase 20 commerce OS: OFF by default. A merchant also needs the plan entitlement and its own activation.
+  commerce_os: {
+    description: "Products, inventory, POS sales, returns, cash registers, CRM extensions (src/server/commerce). Shop-scoped. Off: commerce screens disappear; sales history, stock movements and all financial records stay.",
+    default: false,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  commerce_enterprise: {
+    description: "Procurement, orders, transfers between locations, automation and imports (src/server/commerce). Shop-scoped, needs commerce_os.",
+    default: false,
+    scope: ["platform", "shop", "cohort"] as const,
+  },
+  // ---- Phase 19 network: OFF by default (ARCHITECTURALLY_READY_NOT_ACTIVATED until a product decision).
+  network_connections: {
+    description: "Customers connect to a shop through the shop's QR or link, with explicit consent (src/server/network/connections.ts). Shop-scoped.",
+    default: false,
+    scope: ["platform", "shop"] as const,
+  },
+  network_directory: {
+    description: "Opt-in public shop profiles and the directory search (src/server/network/directory.ts). Platform-wide.",
+    default: false,
+    scope: ["platform"] as const,
+  },
+  partner_platform: {
+    description: "Partner applications, token exchange and the read-only partner API (src/server/network/partners.ts). Platform-wide.",
+    default: false,
+    scope: ["platform"] as const,
+  },
   // ---- Phase 17 financial infrastructure: OFF by default (ARCHITECTURALLY_READY_NOT_ACTIVATED).
   finance_infrastructure: {
     description:

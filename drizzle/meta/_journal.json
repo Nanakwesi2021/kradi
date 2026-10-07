@@ -120,6 +120,34 @@
       "when": 1791500000000,
       "tag": "0016_phase17_finance",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1791600000000,
+      "tag": "0017_phase18_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1791700000000,
+      "tag": "0018_phase19_network",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1791800000000,
+      "tag": "0019_phase20_commerce",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1791900000000,
+      "tag": "0020_phase21_marketplace",
+      "breakpoints": true
     }
   ]
 }

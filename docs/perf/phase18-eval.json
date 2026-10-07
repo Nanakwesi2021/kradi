@@ -1,0 +1,626 @@
+{
+  "dataset": {
+    "kind": "synthetic",
+    "generator": "tests/phase18/synthetic.ts",
+    "seed": 18,
+    "days": 180,
+    "stopShare": 0.15,
+    "shops": [
+      {
+        "name": "Syn FR small",
+        "locale": "fr",
+        "customers": 40
+      },
+      {
+        "name": "Syn AR medium",
+        "locale": "ar",
+        "customers": 120
+      },
+      {
+        "name": "Syn EN medium",
+        "locale": "en",
+        "customers": 80
+      },
+      {
+        "name": "Syn FR medium",
+        "locale": "fr",
+        "customers": 100
+      }
+    ],
+    "ledgerRows": 10758,
+    "customers": 340,
+    "stoppedCustomers": 59,
+    "buildMs": 13476
+  },
+  "backtest": {
+    "note": "pooled over all synthetic shops",
+    "window": {
+      "fromDaysAgo": 120,
+      "stepDays": 7,
+      "horizonDays": 14
+    },
+    "durationMs": 9445,
+    "delay": {
+      "payment-delay/1": {
+        "n": 3114,
+        "positives": 606,
+        "baseRate": 0.195,
+        "brier": 0.122,
+        "auc": 0.811,
+        "threshold": 0.5,
+        "precision": 0.596,
+        "recall": 0.455,
+        "f1": 0.516,
+        "falsePositiveRate": 0.075,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 2140,
+            "meanPredicted": 0.02,
+            "observed": 0.074
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 417,
+            "meanPredicted": 0.278,
+            "observed": 0.329
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 245,
+            "meanPredicted": 0.481,
+            "observed": 0.469
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 235,
+            "meanPredicted": 0.68,
+            "observed": 0.583
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 107,
+            "meanPredicted": 0.95,
+            "observed": 0.72
+          }
+        ],
+        "coverage": 0.575
+      },
+      "payment-delay/2": {
+        "n": 5047,
+        "positives": 1567,
+        "baseRate": 0.31,
+        "brier": 0.197,
+        "auc": 0.766,
+        "threshold": 0.5,
+        "precision": 0.667,
+        "recall": 0.02,
+        "f1": 0.04,
+        "falsePositiveRate": 0.005,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 2998,
+            "meanPredicted": 0.092,
+            "observed": 0.165
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 1683,
+            "meanPredicted": 0.285,
+            "observed": 0.503
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 363,
+            "meanPredicted": 0.45,
+            "observed": 0.617
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 3,
+            "meanPredicted": 0.624,
+            "observed": 0.667
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          }
+        ],
+        "coverage": 0.933
+      },
+      "payment-delay/3": {
+        "n": 5183,
+        "positives": 1697,
+        "baseRate": 0.327,
+        "brier": 0.168,
+        "auc": 0.816,
+        "threshold": 0.5,
+        "precision": 0.752,
+        "recall": 0.225,
+        "f1": 0.346,
+        "falsePositiveRate": 0.036,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 2201,
+            "meanPredicted": 0.094,
+            "observed": 0.081
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 1767,
+            "meanPredicted": 0.299,
+            "observed": 0.413
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 970,
+            "meanPredicted": 0.47,
+            "observed": 0.597
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 127,
+            "meanPredicted": 0.687,
+            "observed": 0.764
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 118,
+            "meanPredicted": 0.962,
+            "observed": 0.958
+          }
+        ],
+        "coverage": 0.958
+      }
+    },
+    "pattern": {
+      "version": "repayment-pattern/1",
+      "n": 4138,
+      "flagged": 442,
+      "precision": 0.742,
+      "recall": 0.299,
+      "baseRate": 0.265
+    }
+  },
+  "storedEvaluation": {
+    "snapshots": 26,
+    "snapshotMs": 96888,
+    "outcomes": {
+      "customer": 16368,
+      "shop": 44
+    },
+    "outcomesMs": 102609,
+    "predictions": [
+      {
+        "model_id": "merchant-health",
+        "model_version": "merchant-health/1",
+        "mode": "active",
+        "n": 104
+      },
+      {
+        "model_id": "payment-delay",
+        "model_version": "payment-delay/1",
+        "mode": "shadow",
+        "n": 1759
+      },
+      {
+        "model_id": "payment-delay",
+        "model_version": "payment-delay/3",
+        "mode": "shadow",
+        "n": 5769
+      },
+      {
+        "model_id": "repayment-pattern",
+        "model_version": "repayment-pattern/1",
+        "mode": "shadow",
+        "n": 8840
+      }
+    ],
+    "delay": {
+      "payment-delay/1": {
+        "n": 1759,
+        "positives": 440,
+        "baseRate": 0.25,
+        "brier": 0.14,
+        "auc": 0.836,
+        "threshold": 0.5,
+        "precision": 0.621,
+        "recall": 0.55,
+        "f1": 0.583,
+        "falsePositiveRate": 0.112,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 1069,
+            "meanPredicted": 0.023,
+            "observed": 0.077
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 245,
+            "meanPredicted": 0.284,
+            "observed": 0.355
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 188,
+            "meanPredicted": 0.499,
+            "observed": 0.527
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 160,
+            "meanPredicted": 0.665,
+            "observed": 0.544
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 133,
+            "meanPredicted": 0.936,
+            "observed": 0.737
+          }
+        ]
+      },
+      "payment-delay/3": {
+        "n": 5769,
+        "positives": 2026,
+        "baseRate": 0.351,
+        "brier": 0.164,
+        "auc": 0.829,
+        "threshold": 0.5,
+        "precision": 0.709,
+        "recall": 0.381,
+        "f1": 0.496,
+        "falsePositiveRate": 0.085,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 2379,
+            "meanPredicted": 0.085,
+            "observed": 0.074
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 1435,
+            "meanPredicted": 0.303,
+            "observed": 0.409
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 1440,
+            "meanPredicted": 0.487,
+            "observed": 0.586
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 286,
+            "meanPredicted": 0.663,
+            "observed": 0.689
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 239,
+            "meanPredicted": 0.933,
+            "observed": 0.946
+          }
+        ]
+      }
+    },
+    "pattern": {
+      "repayment-pattern/1": {
+        "n": 7881,
+        "positives": 2751,
+        "baseRate": 0.349,
+        "brier": 0.257,
+        "auc": 0.652,
+        "threshold": 0.5,
+        "precision": 0.804,
+        "recall": 0.35,
+        "f1": 0.487,
+        "falsePositiveRate": 0.046,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 6685,
+            "meanPredicted": 0,
+            "observed": 0.268
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 1196,
+            "meanPredicted": 1,
+            "observed": 0.804
+          }
+        ]
+      }
+    },
+    "health": {
+      "merchant-health/1": {
+        "n": 44,
+        "positives": 0,
+        "baseRate": 0,
+        "brier": 0,
+        "auc": null,
+        "threshold": 0.5,
+        "precision": null,
+        "recall": null,
+        "f1": null,
+        "falsePositiveRate": 0,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 44,
+            "meanPredicted": 0,
+            "observed": 0
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 0,
+            "meanPredicted": 0,
+            "observed": 0
+          }
+        ]
+      }
+    }
+  },
+  "drift": [
+    {
+      "modelId": "merchant-health",
+      "version": "merchant-health/1",
+      "outputPsi": 0,
+      "featurePsi": 0.138,
+      "level": "insufficient_data",
+      "reference": {
+        "STABLE": 80
+      },
+      "current": {
+        "STABLE": 24
+      }
+    },
+    {
+      "modelId": "repayment-pattern",
+      "version": "repayment-pattern/1",
+      "outputPsi": 0.006,
+      "featurePsi": 0.007,
+      "level": "stable",
+      "reference": {
+        "insufficient_history": 773,
+        "behind_pattern": 899,
+        "within_pattern": 5128
+      },
+      "current": {
+        "within_pattern": 1557,
+        "behind_pattern": 297,
+        "insufficient_history": 186
+      }
+    },
+    {
+      "modelId": "payment-delay",
+      "version": "payment-delay/1",
+      "outputPsi": 0,
+      "featurePsi": 0,
+      "level": "insufficient_data",
+      "reference": {
+        "0.0–0.2": 1069,
+        "0.8–1.0": 133,
+        "0.4–0.6": 152,
+        "0.6–0.8": 160,
+        "0.2–0.4": 245
+      },
+      "current": {}
+    },
+    {
+      "modelId": "payment-delay",
+      "version": "payment-delay/3",
+      "outputPsi": 0.016,
+      "featurePsi": 0.015,
+      "level": "stable",
+      "reference": {
+        "0.0–0.2": 1620,
+        "0.8–1.0": 130,
+        "0.4–0.6": 929,
+        "0.2–0.4": 981,
+        "0.6–0.8": 189
+      },
+      "current": {
+        "0.6–0.8": 97,
+        "0.8–1.0": 109,
+        "0.4–0.6": 501,
+        "0.2–0.4": 454,
+        "0.0–0.2": 759
+      }
+    }
+  ],
+  "fairness": {
+    "health": {
+      "modelId": "merchant-health",
+      "since": "2026-08-07T18:49:01.920Z",
+      "n": 104,
+      "overallAdverseRate": 0,
+      "byLanguage": [
+        {
+          "group": "fr",
+          "n": 52,
+          "adverseRate": 0,
+          "ratioToOverall": null,
+          "falsePositiveShare": null,
+          "review": false
+        },
+        {
+          "group": "en",
+          "n": 26,
+          "adverseRate": 0,
+          "ratioToOverall": null,
+          "falsePositiveShare": null,
+          "review": false
+        },
+        {
+          "group": "ar",
+          "n": 26,
+          "adverseRate": 0,
+          "ratioToOverall": null,
+          "falsePositiveShare": null,
+          "review": false
+        }
+      ],
+      "bySize": [
+        {
+          "group": "small (<50 customers)",
+          "n": 26,
+          "adverseRate": 0,
+          "ratioToOverall": null,
+          "falsePositiveShare": null,
+          "review": false
+        },
+        {
+          "group": "medium (50–299)",
+          "n": 78,
+          "adverseRate": 0,
+          "ratioToOverall": null,
+          "falsePositiveShare": null,
+          "review": false
+        }
+      ]
+    },
+    "pattern": {
+      "modelId": "repayment-pattern",
+      "since": "2026-08-07T18:49:01.920Z",
+      "n": 8840,
+      "overallAdverseRate": 0.135,
+      "byLanguage": [
+        {
+          "group": "fr",
+          "n": 3640,
+          "adverseRate": 0.115,
+          "ratioToOverall": 0.853,
+          "falsePositiveShare": 0.214,
+          "review": false
+        },
+        {
+          "group": "en",
+          "n": 2080,
+          "adverseRate": 0.177,
+          "ratioToOverall": 1.308,
+          "falsePositiveShare": 0.245,
+          "review": true
+        },
+        {
+          "group": "ar",
+          "n": 3120,
+          "adverseRate": 0.131,
+          "ratioToOverall": 0.967,
+          "falsePositiveShare": 0.132,
+          "review": false
+        }
+      ],
+      "bySize": [
+        {
+          "group": "small (<50 customers)",
+          "n": 1040,
+          "adverseRate": 0.04,
+          "ratioToOverall": 0.298,
+          "falsePositiveShare": 0.714,
+          "review": true
+        },
+        {
+          "group": "medium (50–299)",
+          "n": 7800,
+          "adverseRate": 0.148,
+          "ratioToOverall": 1.094,
+          "falsePositiveShare": 0.177,
+          "review": false
+        }
+      ]
+    },
+    "delay": {
+      "modelId": "payment-delay",
+      "since": "2026-08-07T18:49:01.920Z",
+      "n": 5769,
+      "overallAdverseRate": 0.189,
+      "byLanguage": [
+        {
+          "group": "en",
+          "n": 1358,
+          "adverseRate": 0.238,
+          "ratioToOverall": 1.26,
+          "falsePositiveShare": 0.22,
+          "review": true
+        },
+        {
+          "group": "fr",
+          "n": 2341,
+          "adverseRate": 0.222,
+          "ratioToOverall": 1.177,
+          "falsePositiveShare": 0.356,
+          "review": false
+        },
+        {
+          "group": "ar",
+          "n": 2070,
+          "adverseRate": 0.119,
+          "ratioToOverall": 0.63,
+          "falsePositiveShare": 0.248,
+          "review": true
+        }
+      ],
+      "bySize": [
+        {
+          "group": "medium (50–299)",
+          "n": 5139,
+          "adverseRate": 0.185,
+          "ratioToOverall": 0.981,
+          "falsePositiveShare": 0.258,
+          "review": false
+        },
+        {
+          "group": "small (<50 customers)",
+          "n": 630,
+          "adverseRate": 0.217,
+          "ratioToOverall": 1.152,
+          "falsePositiveShare": 0.518,
+          "review": false
+        }
+      ]
+    }
+  }
+}

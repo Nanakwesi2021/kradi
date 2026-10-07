@@ -5,7 +5,11 @@ import { jobRuns, webhookDeliveries } from "../db/schema";
 import { processNotifications } from "../domain/notifications";
 import { expireStalePayments, processOpenRefunds, recoverUnpostedPayments } from "../domain/payments";
 import { recoverExecutingCorrections } from "../admin/transactions";
+import { expireInvitations } from "../network/connections";
+import { purgePartnerTokens } from "../network/partners";
+import { driftReport, purgePredictions, recordOutcomes, runSnapshot, snapshotDoneToday } from "../intelligence/evaluation";
 import { isEnabled } from "../admin/flags";
+import { getSetting } from "../admin/settings";
 import { releaseStaleIdempotency } from "../finance/idempotency";
 import { dailyPaymentReconciliation } from "../finance/reconciliation";
 import { detectDelayedSettlements, importSettlements, postPaymentJournal, recoverExecutingAdjustments } from "../finance/settlement";
@@ -18,6 +22,8 @@ import { purgeRateLimitCounters } from "../resilience/rate-limit";
 import { log } from "../log";
 import { failStaleExportJobs, processExportJobs } from "../admin/exports";
 import { purgeJobRuns, runJob, type JobName } from "./runner";
+import { detectLowStock, runAutomations, runInactiveCustomers } from "../commerce/automation";
+import { processImports } from "../commerce/imports";
 
 /** Independent steps inside one job: one failing never stops the others. */
 async function steps(entries: [string, () => Promise<unknown>][]) {
@@ -53,6 +59,11 @@ const DEFINITIONS: Record<JobName, (db: Db, opts: { full?: boolean }) => Promise
       ["anomalies", () => runAnomalyDetection(db)],
       ["reminders", () => runAutomatedReminders(db)],
       ["aiRetention", () => purgeAiUsage(db)],
+      // Phase 18: one snapshot per day (idempotent per model, version, subject and day), then outcomes and drift.
+      ["snapshot", async () => ((await snapshotDoneToday(db)) ? { skipped: "already_today" } : runSnapshot(db))],
+      ["outcomes", () => recordOutcomes(db)],
+      ["drift", async () => (await driftReport(db)).items.filter((i) => i.level === "material").length],
+      ["predictionRetention", async () => purgePredictions(db, await getSetting(db, "intelligence_prediction_retention_days"))],
     ]),
   integrity: async (db, opts) => {
     if (opts.full) return runIntegrityChecks(db);
@@ -91,7 +102,26 @@ const DEFINITIONS: Record<JobName, (db: Db, opts: { full?: boolean }) => Promise
       ["staleExports", () => failStaleExportJobs(db)],
       // Delivery history: delivered rows are kept 90 days; dead letters are kept until reviewed.
       ["webhookHistory", () => db.delete(webhookDeliveries).where(and(eq(webhookDeliveries.status, "delivered"), lt(webhookDeliveries.createdAt, new Date(Date.now() - 90 * 86_400_000))))],
+      // Phase 19 network housekeeping.
+      ["networkInvitations", () => expireInvitations(db)],
+      ["partnerTokens", () => purgePartnerTokens(db)],
     ]),
+  // Phase 20 commerce. Each step is independent; none touches a financial table.
+  commerce: async (db) => {
+    if (!(await isEnabled(db, "commerce_os"))) {
+      // Platform flag off: shops with a per-shop override may still need their imports and alerts.
+      const any = await db.execute(sql`select 1 from feature_flag_states where flag = 'commerce_os' and enabled limit 1`);
+      if (!(any as unknown as { rows: unknown[] }).rows.length) return { disabled: true };
+    }
+    const hour = new Date().getUTCHours();
+    return steps([
+      ["imports", () => processImports(db)],
+      ["lowStock", () => detectLowStock(db)],
+      ["automations", () => runAutomations(db)],
+      // Inactive customers: once a day (03:00 UTC hour), keyed per month, so repeats are harmless.
+      ["inactiveCustomers", async () => (hour === 3 ? runInactiveCustomers(db) : { skipped: "not_scheduled_hour" })],
+    ]);
+  },
 };
 
 export function runNamedJob(db: Db, job: JobName, opts: { full?: boolean } = {}) {

@@ -66,6 +66,13 @@ interface Options<A extends Auth, S extends z.ZodType | undefined> {
    * key, whatever the header says.
    */
   apiScope?: A extends "merchant" ? ApiScope : never;
+  /**
+   * Phase 19 partner endpoints: authenticated by partner credentials or a
+   * partner token in the request, never by the session cookie, so CSRF does
+   * not apply (server-to-server calls carry no Origin). Only with auth "none";
+   * such handlers must not use `actor`.
+   */
+  csrfExempt?: A extends "none" ? true : never;
 }
 
 export function json(data: unknown, init?: ResponseInit) {
@@ -137,7 +144,7 @@ export function route<A extends Auth, S extends z.ZodType | undefined = undefine
       const bearer = opts.apiScope ? /^Bearer (kr_live_\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1] : undefined;
       // CSRF: cookie-authenticated writes must be same-origin. A Bearer API key is not sent
       // automatically by browsers, so key requests are exempt (and never read the cookie).
-      if (!bearer && req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) throw new AppError("FORBIDDEN", { reason: "origin" });
+      if (!bearer && !opts.csrfExempt && req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) throw new AppError("FORBIDDEN", { reason: "origin" });
       const db = await getDb();
 
       let actor: Actor | null = null;

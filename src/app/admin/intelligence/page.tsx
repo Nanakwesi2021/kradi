@@ -4,6 +4,9 @@ import { adminPage } from "@/server/admin/page";
 import { getSetting } from "@/server/admin/settings";
 import { pageTitle } from "@/server/page";
 import { intelligenceCenter } from "@/server/intelligence/center";
+import { healthOverview } from "@/server/intelligence/health";
+import { listModels } from "@/server/intelligence/registry";
+import { modelHealth } from "@/server/intelligence/evaluation";
 import { REVIEW_TRANSITIONS } from "@/server/intelligence/anomalies";
 import type { TKey } from "@/i18n/translate";
 import { AdminForbidden } from "@/features/admin/Forbidden";
@@ -27,8 +30,10 @@ export default async function Intelligence() {
   const { allowed, t, locale, actor, can } = await adminPage("intelligence.view");
   if (!allowed || !actor) return <AdminForbidden t={t} />;
   const db = await getDb();
-  const [c, tz] = await Promise.all([intelligenceCenter(db, actor), getSetting(db, "reporting_timezone")]);
+  const [c, tz, health, models, mh] = await Promise.all([intelligenceCenter(db, actor), getSetting(db, "reporting_timezone"), healthOverview(db, actor), listModels(db, actor), modelHealth(db, actor)]);
   const canReview = can!("intelligence.review");
+  const canManage = can!("intelligence.manage");
+  const num = (x: unknown) => (x === null || x === undefined ? "—" : String(x));
   const count = (cat: string) => c.counts.filter((x) => x.category === cat).reduce((a, x) => a + x.n, 0);
 
   const anomalyList = (items: Anomaly[]) =>
@@ -305,6 +310,86 @@ export default async function Intelligence() {
           <Dl items={c.ai.decisions.map((d) => [d.decision, String(d.n)] as [string, string])} />
         </Section>
       ) : null}
+
+      <Section title={t("adminIntel.health")} id="health">
+        <Notice tone="neutral">{t("adminIntel.healthNote", { version: health.version })}</Notice>
+        <div className="adm-kpis">
+          {(["HEALTHY", "STABLE", "AT_RISK", "DORMANT"] as const).map((s) => (
+            <Kpi key={s} label={t(`adminIntel.h_${s}` as TKey)} value={health.counts[s]} />
+          ))}
+        </div>
+        <AdminTable
+          caption={t("adminIntel.health")}
+          rows={health.items}
+          rowKey={(r) => r.shopId}
+          empty={t("adminIntel.noData")}
+          columns={[
+            { key: "s", label: t("admin.shop"), cell: (r) => <Link href={`/admin/shops/${r.shopId}`}>{r.shopId.slice(0, 8)}</Link> },
+            { key: "st", label: t("adminIntel.state"), cell: (r) => <Pill tone={r.state === "AT_RISK" ? "warn" : "neutral"}>{t(`adminIntel.h_${r.state}` as TKey)}</Pill> },
+            { key: "sig", label: t("adminIntel.signals"), cell: (r) => <code dir="ltr" style={{ fontSize: 12, whiteSpace: "pre-wrap" }}>{r.signals.map((x) => JSON.stringify(x)).join("\n")}</code> },
+            { key: "c", label: t("adminIntel.customers"), cell: (r) => r.customers },
+          ]}
+        />
+      </Section>
+
+      <Section title={t("adminIntel.models")} id="models">
+        <Notice tone="neutral">{t("adminIntel.modelsNote")}</Notice>
+        <AdminTable
+          caption={t("adminIntel.models")}
+          rows={models}
+          rowKey={(m) => m.id}
+          empty={t("adminIntel.noData")}
+          columns={[
+            { key: "id", label: t("adminIntel.model"), cell: (m) => <span><Ref>{m.id}</Ref><span className="cap" style={{ display: "block" }}>{m.type} · {m.card.audience}</span></span> },
+            { key: "v", label: t("adminIntel.versions"), cell: (m) => <span className="cap">{m.versions.map((v) => `${v.version} (${v.status})`).join(", ")}</span> },
+            { key: "a", label: t("adminIntel.active"), cell: (m) => <span className="mono">{m.deployment.active ?? "—"}</span> },
+            { key: "sh", label: t("adminIntel.shadow"), cell: (m) => <span className="mono">{m.deployment.shadow ?? "—"}</span> },
+            {
+              key: "act",
+              label: t("adminIntel.actions"),
+              cell: (m) =>
+                canManage ? (
+                  <span className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <AdminAction label={t("adminIntel.deploy")} title={`${t("adminIntel.deploy")} ${m.id}`} consequence={t("adminIntel.deployConsequence")} path={`/api/admin/intelligence/models/${m.id}`} body={{ action: "deploy" }} fields={[{ name: "version", label: t("adminIntel.version"), type: "select", required: true, options: m.versions.filter((v) => v.status === "ACTIVE" || v.status === "DEPRECATED").map((v) => ({ value: v.version, label: v.version })), initial: m.versions[0]!.version }]} confirm done={t("adminIntel.done")} />
+                    <AdminAction label={t("adminIntel.shadowAction")} title={`${t("adminIntel.shadowAction")} ${m.id}`} consequence={t("adminIntel.shadowConsequence")} path={`/api/admin/intelligence/models/${m.id}`} body={{ action: "shadow" }} fields={[{ name: "version", label: t("adminIntel.version"), type: "select", required: true, options: m.versions.filter((v) => v.status !== "RETIRED").map((v) => ({ value: v.version, label: v.version })), initial: m.versions.at(-1)!.version }]} confirm done={t("adminIntel.done")} />
+                    {m.history.length ? <AdminAction label={t("adminIntel.rollback")} title={`${t("adminIntel.rollback")} ${m.id}`} consequence={t("adminIntel.rollbackConsequence")} path={`/api/admin/intelligence/models/${m.id}`} body={{ action: "rollback" }} confirm danger done={t("adminIntel.done")} /> : null}
+                  </span>
+                ) : null,
+            },
+          ]}
+        />
+      </Section>
+
+      <Section title={t("adminIntel.modelHealth")} id="model-health">
+        <Notice tone="neutral">{t("adminIntel.modelHealthNote", { pending: mh.outcomesPending })}</Notice>
+        <AdminTable
+          caption={t("adminIntel.evaluation")}
+          rows={mh.evaluation.flatMap((e) => Object.entries(e.versions).map(([v, m]) => ({ id: `${e.modelId}|${v}`, modelId: e.modelId, version: v, m: m as Record<string, unknown> })))}
+          rowKey={(r) => r.id}
+          empty={t("adminIntel.noOutcomes")}
+          columns={[
+            { key: "m", label: t("adminIntel.model"), cell: (r) => <span className="mono">{r.version}</span> },
+            { key: "n", label: "n", cell: (r) => num(r.m.n) },
+            { key: "b", label: t("adminIntel.baseRate"), cell: (r) => num(r.m.baseRate) },
+            { key: "br", label: "Brier", cell: (r) => num(r.m.brier) },
+            { key: "auc", label: "AUC", cell: (r) => num(r.m.auc) },
+            { key: "p", label: t("adminIntel.precision"), cell: (r) => num(r.m.precision) },
+            { key: "rc", label: t("adminIntel.recall"), cell: (r) => num(r.m.recall) },
+          ]}
+        />
+        <AdminTable
+          caption={t("adminIntel.drift")}
+          rows={mh.drift.items}
+          rowKey={(r) => `${r.modelId}|${r.version}`}
+          empty={t("adminIntel.noData")}
+          columns={[
+            { key: "m", label: t("adminIntel.model"), cell: (r) => <span className="mono">{r.version}</span> },
+            { key: "o", label: t("adminIntel.psiOutput"), cell: (r) => r.outputPsi },
+            { key: "f", label: t("adminIntel.psiFeature"), cell: (r) => r.featurePsi },
+            { key: "l", label: t("adminIntel.level"), cell: (r) => <Pill tone={r.level === "material" ? "err" : r.level === "moderate" ? "warn" : "neutral"}>{t(`adminIntel.drift_${r.level}` as TKey)}</Pill> },
+          ]}
+        />
+      </Section>
 
       <Section title={t("adminIntel.feedback")} id="feedback">
         <AdminTable

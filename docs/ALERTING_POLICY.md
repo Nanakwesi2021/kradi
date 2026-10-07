@@ -46,6 +46,10 @@
 | Capacity: throughput | requests per instance vs the measured saturation point (CAPACITY_PLAN) | > 60% for 1 h | P3 | Engineering lead | CAPACITY_PLAN |
 | Cost spike | daily SMS/AI/compute spend | > 2× the 7-day average | P3 | Finance + engineering lead | COST_OBSERVABILITY |
 | Certificate expiry | TLS cert days left | < 14 days | P3 | Platform owner | PRODUCTION_RUNBOOK |
+| **Intelligence (Phase 18)** | | | | | |
+| Model drift | log `intelligence.drift` | any material (PSI ≥ 0.25) on an ACTIVE version | P3 (P2 if merchant-facing) | Platform owner | INTELLIGENCE_OPERATIONS_RUNBOOK |
+| Data quality unusable | log `intelligence.data_quality_unusable` | any | **P1** (should be impossible: DB constraints) | On-call | DATABASE_RUNBOOK §Ledger mismatch |
+| Outcomes backlog | Model health "waiting for an outcome" | growing 3 days in a row | P3 | Platform owner | INTELLIGENCE_OPERATIONS_RUNBOOK |
 | **Finance (Phase 17, only once `finance_infrastructure` is on)** | | | | | |
 | Reconciliation exception (critical) | log `finance.reconciliation_exception` with `severity=critical` | any new | **P1** | Financial operations + on-call | RECONCILIATION_RUNBOOK |
 | Reconciliation exception (high) | same, `severity=high` | any new | P2 | Financial operations | RECONCILIATION_RUNBOOK |

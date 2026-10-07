@@ -71,9 +71,9 @@ export const op = () => randomUUID();
 /** Calls a Next route handler in-process, as the browser would. */
 export async function call(
   handler: (req: Request, ctx?: { params?: Promise<Record<string, string>> }) => Promise<Response>,
-  opts: { method?: string; path?: string; body?: unknown; cookie?: string; origin?: string | null; params?: Record<string, string> } = {},
+  opts: { method?: string; path?: string; body?: unknown; cookie?: string; origin?: string | null; params?: Record<string, string>; headers?: Record<string, string> } = {},
 ) {
-  const headers = new Headers({ host: "kredi.test", "content-type": "application/json" });
+  const headers = new Headers({ host: "kredi.test", "content-type": "application/json", ...(opts.headers ?? {}) });
   if (opts.origin !== null) headers.set("origin", opts.origin ?? "https://kredi.test");
   if (opts.cookie) headers.set("cookie", opts.cookie);
   const req = new Request(`https://kredi.test${opts.path ?? "/api/x"}`, {

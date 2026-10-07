@@ -199,6 +199,8 @@ export const shops = pgTable(
     maxTransactionMinor: money("max_transaction_minor").notNull().default(1_000_000),
     /** Phase 13: optional region of the same organization (composite FK in migration 0013). */
     regionId: uuid("region_id"),
+    /** Phase 19: synthetic shop for partner testing. Sandbox partners can only reach these; production partners never can. */
+    isSandbox: boolean("is_sandbox").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -874,7 +876,7 @@ export const syncOperations = pgTable(
     status: text("status").notNull(), // applied | rejected
     errorCode: text("error_code"),
     /** Server ids produced by the operation: accountId, transactionId, reference. */
-    result: jsonb("result").$type<{ accountId?: string; transactionId?: string; reference?: string; cashSaleId?: string }>(),
+    result: jsonb("result").$type<{ accountId?: string; transactionId?: string; reference?: string; cashSaleId?: string; saleId?: string }>(),
     protocolVersion: integer("protocol_version").notNull(),
     clientRecordedAt: timestamp("client_recorded_at", { withTimezone: true }),
     firstReceivedAt: createdAt(),
@@ -1563,9 +1565,233 @@ export const aiUsageEvents = pgTable(
     outputTokens: integer("output_tokens").notNull().default(0),
     latencyMs: integer("latency_ms").notNull().default(0),
     costMicros: integer("cost_micros").notNull().default(0),
+    /** Phase 18: version of the classifier prompt used (null when the rules answered alone). */
+    promptVersion: text("prompt_version"),
     createdAt: createdAt(),
   },
   (t) => [index("ai_usage_shop_created_idx").on(t.shopId, t.createdAt), index("ai_usage_created_idx").on(t.createdAt)],
+);
+
+// ---------------------------------------------------------------- intelligence registry and predictions (Phase 18)
+
+/**
+ * Deployment state of each registered model (the registry itself is code:
+ * src/server/intelligence/registry.ts). active_version is what users see;
+ * shadow_version runs alongside and is only recorded. Changes are audited in
+ * model_deployment_events (append-only).
+ */
+export const modelDeployments = pgTable("model_deployments", {
+  modelId: text("model_id").primaryKey(),
+  activeVersion: text("active_version"),
+  shadowVersion: text("shadow_version"),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  reason: text("reason").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const modelDeploymentEvents = pgTable(
+  "model_deployment_events",
+  {
+    id: id(),
+    modelId: text("model_id").notNull(),
+    fromActive: text("from_active"),
+    toActive: text("to_active"),
+    fromShadow: text("from_shadow"),
+    toShadow: text("to_shadow"),
+    action: text("action").notNull().$type<"deploy" | "shadow" | "rollback" | "retire">(),
+    actorId: uuid("actor_id").references(() => users.id),
+    reason: text("reason").notNull(),
+    requestId: text("request_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("model_deployment_events_model_idx").on(t.modelId, t.createdAt)],
+);
+
+/**
+ * What a model said about a subject, from which inputs, as of when (PREDICTED
+ * data). Never read as financial truth. Immutable except the outcome, which is
+ * filled in once the horizon has passed (evaluation and drift).
+ */
+export const intelligencePredictions = pgTable(
+  "intelligence_predictions",
+  {
+    id: id(),
+    modelId: text("model_id").notNull(),
+    modelVersion: text("model_version").notNull(),
+    mode: text("mode").notNull().$type<"active" | "shadow">(),
+    subjectType: text("subject_type").notNull().$type<"shop" | "customer_account">(),
+    subjectId: uuid("subject_id").notNull(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    output: jsonb("output").notNull().$type<Record<string, unknown>>(),
+    features: jsonb("features").notNull().default({}).$type<Record<string, unknown>>(),
+    featureVersions: jsonb("feature_versions").notNull().default([]).$type<string[]>(),
+    quality: jsonb("quality").notNull().default({}).$type<Record<string, unknown>>(),
+    dataThrough: timestamp("data_through", { withTimezone: true }).notNull(),
+    horizonAt: timestamp("horizon_at", { withTimezone: true }),
+    outcome: jsonb("outcome").$type<Record<string, unknown>>(),
+    outcomeAt: timestamp("outcome_at", { withTimezone: true }),
+    generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("intelligence_predictions_uq").on(t.modelId, t.modelVersion, t.subjectType, t.subjectId, t.dataThrough),
+    index("intelligence_predictions_shop_idx").on(t.shopId, t.modelId, t.dataThrough),
+    index("intelligence_predictions_model_idx").on(t.modelId, t.modelVersion, t.dataThrough),
+  ],
+);
+
+/** Feedback on intelligence (stored apart from the records it is about; used for evaluation only). */
+export const intelligenceFeedback = pgTable(
+  "intelligence_feedback",
+  {
+    id: id(),
+    subjectType: text("subject_type").notNull().$type<"prediction" | "insight" | "assistant" | "reconciliation_suggestion">(),
+    subjectId: text("subject_id").notNull(),
+    verdict: text("verdict").notNull().$type<"correct" | "incorrect" | "not_useful" | "false_positive" | "missing_context">(),
+    note: text("note"),
+    modelId: text("model_id"),
+    modelVersion: text("model_version"),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    shopId: uuid("shop_id").references(() => shops.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("intelligence_feedback_once_uq").on(t.subjectType, t.subjectId, t.userId), index("intelligence_feedback_model_idx").on(t.modelId, t.modelVersion)],
+);
+
+// ---------------------------------------------------------------- network (Phase 19)
+
+export const networkMemberships = pgTable(
+  "network_memberships",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    status: text("status").notNull().default("active").$type<"invited" | "pending" | "active" | "suspended" | "revoked" | "expired">(),
+    scope: jsonb("scope").$type<string[]>().notNull().default([]),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    reason: text("reason"),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("network_memberships_shop_uq").on(t.shopId)],
+);
+
+/** Opt-in public profile: only these fields can ever be public. */
+export const shopPublicProfiles = pgTable(
+  "shop_public_profiles",
+  {
+    shopId: uuid("shop_id").primaryKey().references(() => shops.id),
+    slug: text("slug").notNull(),
+    displayName: text("display_name").notNull(),
+    category: text("category").notNull(),
+    city: text("city").notNull(),
+    area: text("area"),
+    services: jsonb("services").$type<string[]>().notNull().default([]),
+    languages: jsonb("languages").$type<string[]>().notNull().default([]),
+    openingHours: text("opening_hours"),
+    isPublic: boolean("is_public").notNull().default(false),
+    indexable: boolean("indexable").notNull().default(false),
+    updatedBy: uuid("updated_by").references(() => users.id),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("shop_public_profiles_slug_uq").on(t.slug), index("shop_public_profiles_directory_idx").on(t.isPublic, t.city, t.category)],
+);
+
+export const networkInvitations = pgTable(
+  "network_invitations",
+  {
+    id: id(),
+    kind: text("kind").notNull().$type<"customer_connect" | "merchant" | "partner" | "organization">(),
+    issuerMerchantId: uuid("issuer_merchant_id").references(() => merchants.id),
+    issuerShopId: uuid("issuer_shop_id").references(() => shops.id),
+    tokenHash: text("token_hash").notNull(),
+    scope: jsonb("scope").$type<string[]>().notNull().default([]),
+    purpose: text("purpose").notNull(),
+    maxUses: integer("max_uses").notNull().default(1),
+    uses: integer("uses").notNull().default(0),
+    status: text("status").notNull().default("active").$type<"active" | "used" | "revoked" | "expired">(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("network_invitations_token_uq").on(t.tokenHash), index("network_invitations_shop_idx").on(t.issuerShopId, t.createdAt)],
+);
+
+export const networkConsents = pgTable(
+  "network_consents",
+  {
+    id: id(),
+    customerId: uuid("customer_id").notNull().references(() => customers.id),
+    recipientType: text("recipient_type").notNull().$type<"shop" | "partner">(),
+    recipientId: uuid("recipient_id").notNull(),
+    purpose: text("purpose").notNull(),
+    categories: jsonb("categories").$type<string[]>().notNull(),
+    status: text("status").notNull().default("granted").$type<"granted" | "revoked" | "expired">(),
+    consentVersion: text("consent_version").notNull(),
+    source: text("source").notNull(),
+    grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("network_consents_recipient_idx").on(t.recipientType, t.recipientId, t.status)],
+);
+
+export const networkConsentEvents = pgTable(
+  "network_consent_events",
+  {
+    id: id(),
+    consentId: uuid("consent_id").notNull().references(() => networkConsents.id),
+    event: text("event").notNull().$type<"granted" | "revoked" | "expired">(),
+    actorType: text("actor_type").notNull(),
+    actorId: uuid("actor_id"),
+    requestId: text("request_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("network_consent_events_consent_idx").on(t.consentId, t.createdAt)],
+);
+
+export const networkConnections = pgTable(
+  "network_connections",
+  {
+    id: id(),
+    customerId: uuid("customer_id").notNull().references(() => customers.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    accountId: uuid("account_id").references(() => customerAccounts.id),
+    status: text("status").notNull().$type<"requested" | "pending" | "accepted" | "rejected" | "suspended" | "revoked" | "expired">(),
+    initiator: text("initiator").notNull().$type<"customer" | "merchant">(),
+    invitationId: uuid("invitation_id").references(() => networkInvitations.id),
+    consentId: uuid("consent_id").references(() => networkConsents.id),
+    purpose: text("purpose").notNull(),
+    scope: jsonb("scope").$type<string[]>().notNull().default([]),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: text("revoked_by"),
+    reason: text("reason"),
+  },
+  (t) => [index("network_connections_shop_idx").on(t.shopId, t.status)],
+);
+
+/** Who accessed which shared data, why, under which scope or consent (append-only; no content). */
+export const networkAccessLog = pgTable(
+  "network_access_log",
+  {
+    id: id(),
+    actorType: text("actor_type").notNull().$type<"user" | "customer" | "partner" | "admin" | "system">(),
+    actorId: uuid("actor_id"),
+    partnerAppId: uuid("partner_app_id"),
+    shopId: uuid("shop_id"),
+    customerId: uuid("customer_id"),
+    resource: text("resource").notNull(),
+    resourceCount: integer("resource_count").notNull().default(1),
+    purpose: text("purpose").notNull(),
+    scope: text("scope"),
+    consentId: uuid("consent_id"),
+    requestId: text("request_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("network_access_log_shop_idx").on(t.shopId, t.createdAt), index("network_access_log_customer_idx").on(t.customerId, t.createdAt), index("network_access_log_partner_idx").on(t.partnerAppId, t.createdAt)],
 );
 
 // ---------------------------------------------------------------- organizations (Phase 13)
@@ -1653,14 +1879,42 @@ export const partnerApps = pgTable(
     description: text("description"),
     clientId: text("client_id").notNull().unique(),
     clientSecretHash: text("client_secret_hash").notNull(),
-    scopes: jsonb("scopes").notNull().default([]),
+    /** Approved scopes (subset of requested; never a write scope). */
+    scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
     status: recordStatusEnum("status").notNull().default("active"),
     createdBy: uuid("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    // ---- Phase 19 lifecycle and review (docs/PARTNER_OPERATIONS_RUNBOOK.md)
+    lifecycleStatus: text("lifecycle_status").notNull().default("applied").$type<"applied" | "review" | "approved" | "sandbox" | "active" | "suspended" | "revoked">(),
+    environment: text("environment").notNull().default("sandbox").$type<"sandbox" | "production">(),
+    organizationName: text("organization_name"),
+    businessPurpose: text("business_purpose"),
+    technicalContact: text("technical_contact"),
+    securityContact: text("security_contact"),
+    incidentContact: text("incident_contact"),
+    dataRequirements: text("data_requirements"),
+    retentionDays: integer("retention_days"),
+    requestedScopes: jsonb("requested_scopes").$type<string[]>().notNull().default([]),
+    securityReview: jsonb("security_review").$type<Record<string, boolean>>().notNull().default({}),
+    reviewedBy: uuid("reviewed_by").references(() => users.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    statusReason: text("status_reason"),
+    secretRotatedAt: timestamp("secret_rotated_at", { withTimezone: true }),
   },
 );
 
+export const partnerStatusEvents = pgTable("partner_status_events", {
+  id: id(),
+  partnerAppId: uuid("partner_app_id").notNull().references(() => partnerApps.id),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  actorId: uuid("actor_id").references(() => users.id),
+  reason: text("reason"),
+  createdAt: createdAt(),
+});
+
+/** A merchant grants one partner access to one shop with explicit scopes (Phase 19). */
 export const merchantPartnerInstallations = pgTable(
   "merchant_partner_installations",
   {
@@ -1670,10 +1924,29 @@ export const merchantPartnerInstallations = pgTable(
     status: recordStatusEnum("status").notNull().default("active"),
     installedBy: uuid("installed_by").notNull().references(() => users.id),
     createdAt: createdAt(),
+    shopId: uuid("shop_id").references(() => shops.id),
+    scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id),
   },
-  (t) => [
-    uniqueIndex("merchant_partner_installations_uq").on(t.merchantId, t.partnerAppId),
-  ],
+  (t) => [uniqueIndex("merchant_partner_installations_shop_uq").on(t.shopId, t.partnerAppId).where(sql`status = 'active'`)],
+);
+
+/** Short-lived partner access tokens (hash only), bound to one installation and its scopes. */
+export const partnerAccessTokens = pgTable(
+  "partner_access_tokens",
+  {
+    id: id(),
+    partnerAppId: uuid("partner_app_id").notNull().references(() => partnerApps.id),
+    installationId: uuid("installation_id").notNull().references(() => merchantPartnerInstallations.id),
+    tokenHash: text("token_hash").notNull(),
+    scopes: jsonb("scopes").$type<string[]>().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("partner_access_tokens_hash_uq").on(t.tokenHash), index("partner_access_tokens_installation_idx").on(t.installationId, t.revokedAt)],
 );
 
 export const webhookStatusEnum = pgEnum("webhook_status", ["active", "disabled", "failing"]);
@@ -2058,3 +2331,959 @@ export const settlementAdjustments = pgTable("settlement_adjustments", {
   journalEntryId: uuid("journal_entry_id").references(() => journalEntries.id),
   createdAt: createdAt(),
 });
+
+// ---------------------------------------------------------------- Phase 20 commerce OS (migration 0019)
+// Constraints, triggers and partial indexes live in the SQL migration; this mirror
+// declares columns and the keys that queries target. Quantities are integer
+// thousandths of the product unit (`*_milli`). No commerce table holds a balance.
+
+export type CommerceFeature = "pos" | "inventory" | "procurement" | "crm" | "cash" | "orders" | "automation";
+
+export const commerceActivations = pgTable(
+  "commerce_activations",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    feature: text("feature").notNull().$type<CommerceFeature>(),
+    status: text("status").notNull().$type<"active" | "inactive">(),
+    changedBy: uuid("changed_by").notNull().references(() => users.id),
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("commerce_activations_uq").on(t.merchantId, t.feature)],
+);
+
+export const commerceSettings = pgTable("commerce_settings", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  shopId: uuid("shop_id").references(() => shops.id),
+  key: text("key").notNull(),
+  value: jsonb("value").notNull(),
+  updatedBy: uuid("updated_by").notNull().references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const productCategories = pgTable("product_categories", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  name: text("name").notNull(),
+  status: text("status").notNull().default("active").$type<"active" | "archived">(),
+  createdAt: createdAt(),
+});
+
+export type ProductUnit = "piece" | "pack" | "box" | "kg" | "g" | "l" | "ml" | "m";
+
+export const products = pgTable(
+  "products",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    sku: text("sku").notNull(),
+    barcode: text("barcode"),
+    name: text("name").notNull(),
+    nameSearch: text("name_search").notNull().default(""),
+    description: text("description"),
+    categoryId: uuid("category_id"),
+    unit: text("unit").notNull().default("piece").$type<ProductUnit>(),
+    taxRateBp: integer("tax_rate_bp").notNull().default(0),
+    costMinor: money("cost_minor"),
+    trackStock: boolean("track_stock").notNull().default(true),
+    lowStockMilli: money("low_stock_milli"),
+    overstockMilli: money("overstock_milli"),
+    status: text("status").notNull().default("active").$type<"active" | "archived">(),
+    variantOf: uuid("variant_of"),
+    variantLabel: text("variant_label"),
+    imageUrl: text("image_url"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("products_name_search_idx").on(t.merchantId, t.nameSearch)],
+);
+
+export const productPrices = pgTable("product_prices", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  productId: uuid("product_id").notNull(),
+  shopId: uuid("shop_id"),
+  kind: text("kind").notNull().default("regular").$type<"regular" | "promo">(),
+  priceMinor: money("price_minor").notNull(),
+  currency: text("currency").notNull().default("MAD"),
+  effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull().defaultNow(),
+  effectiveTo: timestamp("effective_to", { withTimezone: true }),
+  reason: text("reason"),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const promotions = pgTable("promotions", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  shopId: uuid("shop_id"),
+  name: text("name").notNull(),
+  kind: text("kind").notNull().$type<"percent_cart" | "amount_cart" | "percent_product">(),
+  percentBp: integer("percent_bp"),
+  amountMinor: money("amount_minor"),
+  productIds: jsonb("product_ids").notNull().default([]).$type<string[]>(),
+  minSubtotalMinor: money("min_subtotal_minor").notNull().default(0),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  usageLimit: integer("usage_limit"),
+  uses: integer("uses").notNull().default(0),
+  status: text("status").notNull().default("active").$type<"active" | "ended">(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const stockLocations = pgTable("stock_locations", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  shopId: uuid("shop_id").notNull(),
+  kind: text("kind").notNull().default("shop").$type<"shop" | "warehouse">(),
+  name: text("name").notNull(),
+  status: text("status").notNull().default("active").$type<"active" | "archived">(),
+  createdAt: createdAt(),
+});
+
+export const MOVEMENT_TYPES = ["PURCHASE", "SALE", "RETURN", "TRANSFER_IN", "TRANSFER_OUT", "ADJUSTMENT", "DAMAGE", "LOSS", "OPENING_BALANCE"] as const;
+export type MovementType = (typeof MOVEMENT_TYPES)[number];
+export type MovementSource = "sale" | "sale_return" | "purchase_receipt" | "transfer" | "stock_count" | "manual" | "import" | "order";
+
+export const inventoryMovements = pgTable(
+  "inventory_movements",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    locationId: uuid("location_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    type: text("type").notNull().$type<MovementType>(),
+    qtyMilli: money("qty_milli").notNull(),
+    unitCostMinor: money("unit_cost_minor"),
+    sourceType: text("source_type").notNull().$type<MovementSource>(),
+    sourceId: uuid("source_id"),
+    operationId: text("operation_id").notNull(),
+    reason: text("reason"),
+    actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+    deviceId: text("device_id"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("inventory_movements_op_uq").on(t.locationId, t.operationId), index("inventory_movements_stock_idx").on(t.locationId, t.productId, t.createdAt)],
+);
+
+export const stockLevels = pgTable(
+  "stock_levels",
+  {
+    locationId: uuid("location_id").notNull().references(() => stockLocations.id),
+    productId: uuid("product_id").notNull().references(() => products.id),
+    onHandMilli: money("on_hand_milli").notNull().default(0),
+    reservedMilli: money("reserved_milli").notNull().default(0),
+    lastMovementId: uuid("last_movement_id"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "stock_levels_pk", columns: [t.locationId, t.productId] })],
+);
+
+export const stockCounts = pgTable("stock_counts", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  locationId: uuid("location_id").notNull(),
+  status: text("status").notNull().default("open").$type<"open" | "submitted" | "approved" | "rejected" | "cancelled">(),
+  approvalRequired: boolean("approval_required").notNull().default(false),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  submittedBy: uuid("submitted_by").references(() => users.id),
+  reviewedBy: uuid("reviewed_by").references(() => users.id),
+  reviewReason: text("review_reason"),
+  createdAt: createdAt(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+});
+
+export const stockCountLines = pgTable(
+  "stock_count_lines",
+  {
+    countId: uuid("count_id").notNull().references(() => stockCounts.id),
+    productId: uuid("product_id").notNull().references(() => products.id),
+    countedMilli: money("counted_milli").notNull(),
+    expectedMilli: money("expected_milli"),
+    differenceMilli: money("difference_milli"),
+    reason: text("reason"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "stock_count_lines_pk", columns: [t.countId, t.productId] })],
+);
+
+export const stockTransfers = pgTable("stock_transfers", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  fromLocationId: uuid("from_location_id").notNull(),
+  toLocationId: uuid("to_location_id").notNull(),
+  status: text("status").notNull().default("draft").$type<"draft" | "sent" | "received" | "cancelled">(),
+  discrepancy: boolean("discrepancy").notNull().default(false),
+  note: text("note"),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  sentBy: uuid("sent_by").references(() => users.id),
+  receivedBy: uuid("received_by").references(() => users.id),
+  cancelledBy: uuid("cancelled_by").references(() => users.id),
+  createdAt: createdAt(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  receivedAt: timestamp("received_at", { withTimezone: true }),
+});
+
+export const stockTransferLines = pgTable(
+  "stock_transfer_lines",
+  {
+    transferId: uuid("transfer_id").notNull().references(() => stockTransfers.id),
+    productId: uuid("product_id").notNull().references(() => products.id),
+    qtySentMilli: money("qty_sent_milli").notNull(),
+    qtyReceivedMilli: money("qty_received_milli"),
+  },
+  (t) => [primaryKey({ name: "stock_transfer_lines_pk", columns: [t.transferId, t.productId] })],
+);
+
+export const cashRegisters = pgTable("cash_registers", {
+  id: id(),
+  shopId: uuid("shop_id").notNull().references(() => shops.id),
+  name: text("name").notNull(),
+  status: text("status").notNull().default("active").$type<"active" | "archived">(),
+  createdAt: createdAt(),
+});
+
+export const cashSessions = pgTable("cash_sessions", {
+  id: id(),
+  shopId: uuid("shop_id").notNull().references(() => shops.id),
+  registerId: uuid("register_id").notNull().references(() => cashRegisters.id),
+  status: text("status").notNull().default("open").$type<"open" | "closed">(),
+  openedBy: uuid("opened_by").notNull().references(() => users.id),
+  openingFloatMinor: money("opening_float_minor").notNull(),
+  openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+  closedBy: uuid("closed_by").references(() => users.id),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  countedMinor: money("counted_minor"),
+  expectedMinor: money("expected_minor"),
+  varianceMinor: money("variance_minor"),
+  reviewStatus: text("review_status").notNull().default("none").$type<"none" | "required" | "reviewed">(),
+  reviewedBy: uuid("reviewed_by").references(() => users.id),
+  reviewNote: text("review_note"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+});
+
+export const cashMovements = pgTable(
+  "cash_movements",
+  {
+    id: id(),
+    sessionId: uuid("session_id").notNull().references(() => cashSessions.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    type: text("type").notNull().$type<"sale" | "refund" | "add" | "remove">(),
+    amountMinor: money("amount_minor").notNull(),
+    saleId: uuid("sale_id"),
+    returnId: uuid("return_id"),
+    reason: text("reason"),
+    operationId: text("operation_id").notNull(),
+    actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("cash_movements_op_uq").on(t.sessionId, t.operationId)],
+);
+
+export type SaleStatus = "draft" | "confirmed" | "completed" | "cancelled" | "returned" | "partially_returned";
+
+export const sales = pgTable(
+  "sales",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    shopId: uuid("shop_id").notNull(),
+    accountId: uuid("account_id"),
+    status: text("status").notNull().$type<SaleStatus>(),
+    receiptNumber: text("receipt_number").notNull(),
+    subtotalMinor: money("subtotal_minor").notNull().default(0),
+    discountMinor: money("discount_minor").notNull().default(0),
+    taxMinor: money("tax_minor").notNull().default(0),
+    totalMinor: money("total_minor").notNull().default(0),
+    cashMinor: money("cash_minor").notNull().default(0),
+    creditMinor: money("credit_minor").notNull().default(0),
+    returnedMinor: money("returned_minor").notNull().default(0),
+    currency: text("currency").notNull().default("MAD"),
+    channel: text("channel").notNull().default("pos").$type<"pos" | "order">(),
+    source: text("source").notNull().default("merchant_app").$type<"merchant_app" | "offline_sync">(),
+    clientOperationId: text("client_operation_id").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    promotionId: uuid("promotion_id"),
+    cashSessionId: uuid("cash_session_id"),
+    orderId: uuid("order_id"),
+    creditTransactionId: uuid("credit_transaction_id"),
+    locationId: uuid("location_id"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    deviceId: text("device_id"),
+    clientRecordedAt: timestamp("client_recorded_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("sales_shop_op_uq").on(t.shopId, t.clientOperationId), index("sales_shop_created_idx").on(t.shopId, t.createdAt)],
+);
+
+export const saleLines = pgTable("sale_lines", {
+  id: id(),
+  saleId: uuid("sale_id").notNull().references(() => sales.id),
+  lineNo: integer("line_no").notNull(),
+  productId: uuid("product_id"),
+  name: text("name").notNull(),
+  sku: text("sku"),
+  unit: text("unit").notNull(),
+  qtyMilli: money("qty_milli").notNull(),
+  unitPriceMinor: money("unit_price_minor").notNull(),
+  priceId: uuid("price_id"),
+  priceSource: text("price_source").notNull().$type<"catalog" | "manual" | "open_item" | "device_offline">(),
+  discountMinor: money("discount_minor").notNull().default(0),
+  discountSource: text("discount_source").$type<"manual" | "promotion" | null>(),
+  taxRateBp: integer("tax_rate_bp").notNull().default(0),
+  taxMinor: money("tax_minor").notNull().default(0),
+  grossMinor: money("gross_minor").notNull(),
+  lineTotalMinor: money("line_total_minor").notNull(),
+  returnedQtyMilli: money("returned_qty_milli").notNull().default(0),
+});
+
+export const saleTenders = pgTable("sale_tenders", {
+  id: id(),
+  saleId: uuid("sale_id").notNull().references(() => sales.id),
+  method: text("method").notNull().$type<"cash" | "credit">(),
+  amountMinor: money("amount_minor").notNull(),
+  ledgerTransactionId: uuid("ledger_transaction_id"),
+  cashSaleId: uuid("cash_sale_id"),
+  createdAt: createdAt(),
+});
+
+export const saleStatusEvents = pgTable("sale_status_events", {
+  id: id(),
+  saleId: uuid("sale_id").notNull().references(() => sales.id),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+  reason: text("reason"),
+  createdAt: createdAt(),
+});
+
+export type ReturnReason = "damaged" | "wrong_item" | "customer_changed_mind" | "expired" | "other";
+
+export const saleReturns = pgTable(
+  "sale_returns",
+  {
+    id: id(),
+    saleId: uuid("sale_id").notNull().references(() => sales.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    clientOperationId: text("client_operation_id").notNull(),
+    reason: text("reason").notNull().$type<ReturnReason>(),
+    restock: boolean("restock").notNull(),
+    totalMinor: money("total_minor").notNull(),
+    creditReducedMinor: money("credit_reduced_minor").notNull().default(0),
+    cashRefundedMinor: money("cash_refunded_minor").notNull().default(0),
+    ledgerReversalId: uuid("ledger_reversal_id"),
+    ledgerReplacementId: uuid("ledger_replacement_id"),
+    cashSessionId: uuid("cash_session_id"),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("sale_returns_op_uq").on(t.shopId, t.clientOperationId)],
+);
+
+export const saleReturnLines = pgTable(
+  "sale_return_lines",
+  {
+    returnId: uuid("return_id").notNull().references(() => saleReturns.id),
+    saleLineId: uuid("sale_line_id").notNull().references(() => saleLines.id),
+    qtyMilli: money("qty_milli").notNull(),
+    amountMinor: money("amount_minor").notNull(),
+  },
+  (t) => [primaryKey({ name: "sale_return_lines_pk", columns: [t.returnId, t.saleLineId] })],
+);
+
+export type OrderStatus = "draft" | "placed" | "confirmed" | "preparing" | "ready" | "fulfilled" | "cancelled" | "returned";
+export type OrderChannel = "in_store" | "online" | "qr" | "partner" | "delivery";
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    shopId: uuid("shop_id").notNull(),
+    accountId: uuid("account_id"),
+    channel: text("channel").notNull().$type<OrderChannel>(),
+    status: text("status").notNull().$type<OrderStatus>(),
+    number: text("number").notNull(),
+    note: text("note"),
+    clientOperationId: text("client_operation_id").notNull(),
+    saleId: uuid("sale_id"),
+    placedAt: timestamp("placed_at", { withTimezone: true }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("orders_shop_op_uq").on(t.shopId, t.clientOperationId)],
+);
+
+export const orderLines = pgTable(
+  "order_lines",
+  {
+    orderId: uuid("order_id").notNull().references(() => orders.id),
+    productId: uuid("product_id").notNull().references(() => products.id),
+    qtyMilli: money("qty_milli").notNull(),
+  },
+  (t) => [primaryKey({ name: "order_lines_pk", columns: [t.orderId, t.productId] })],
+);
+
+export const orderEvents = pgTable("order_events", {
+  id: id(),
+  orderId: uuid("order_id").notNull().references(() => orders.id),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+  reason: text("reason"),
+  createdAt: createdAt(),
+});
+
+export const suppliers = pgTable("suppliers", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  name: text("name").notNull(),
+  nameSearch: text("name_search").notNull().default(""),
+  reference: text("reference"),
+  contactName: text("contact_name"),
+  phone: text("phone"),
+  email: text("email"),
+  leadTimeDays: integer("lead_time_days"),
+  status: text("status").notNull().default("active").$type<"active" | "archived">(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const supplierProducts = pgTable(
+  "supplier_products",
+  {
+    supplierId: uuid("supplier_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    supplierSku: text("supplier_sku"),
+    costMinor: money("cost_minor"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "supplier_products_pk", columns: [t.supplierId, t.productId] })],
+);
+
+export type PurchaseOrderStatus = "draft" | "submitted" | "approved" | "ordered" | "partially_received" | "received" | "cancelled";
+
+export const purchaseOrders = pgTable("purchase_orders", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  shopId: uuid("shop_id").notNull(),
+  locationId: uuid("location_id").notNull(),
+  supplierId: uuid("supplier_id").notNull(),
+  number: text("number").notNull(),
+  status: text("status").notNull().default("draft").$type<PurchaseOrderStatus>(),
+  totalMinor: money("total_minor").notNull().default(0),
+  currency: text("currency").notNull().default("MAD"),
+  approvalRequired: boolean("approval_required").notNull().default(false),
+  paymentStatus: text("payment_status").notNull().default("unpaid").$type<"unpaid" | "partial" | "paid">(),
+  expectedAt: timestamp("expected_at", { withTimezone: true }),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  submittedBy: uuid("submitted_by").references(() => users.id),
+  approvedBy: uuid("approved_by").references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const purchaseOrderLines = pgTable(
+  "purchase_order_lines",
+  {
+    poId: uuid("po_id").notNull().references(() => purchaseOrders.id),
+    productId: uuid("product_id").notNull().references(() => products.id),
+    qtyOrderedMilli: money("qty_ordered_milli").notNull(),
+    unitCostMinor: money("unit_cost_minor").notNull(),
+    qtyReceivedMilli: money("qty_received_milli").notNull().default(0),
+  },
+  (t) => [primaryKey({ name: "purchase_order_lines_pk", columns: [t.poId, t.productId] })],
+);
+
+export const purchaseOrderEvents = pgTable("purchase_order_events", {
+  id: id(),
+  poId: uuid("po_id").notNull().references(() => purchaseOrders.id),
+  fromStatus: text("from_status"),
+  toStatus: text("to_status").notNull(),
+  actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+  reason: text("reason"),
+  createdAt: createdAt(),
+});
+
+export const purchaseReceipts = pgTable(
+  "purchase_receipts",
+  {
+    id: id(),
+    poId: uuid("po_id").notNull().references(() => purchaseOrders.id),
+    operationId: text("operation_id").notNull(),
+    lines: jsonb("lines").notNull().$type<{ productId: string; qtyMilli: number }[]>(),
+    discrepancies: jsonb("discrepancies").notNull().default([]).$type<{ productId: string; kind: string; orderedMilli: number; receivedMilli: number }[]>(),
+    receivedBy: uuid("received_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("purchase_receipts_op_uq").on(t.poId, t.operationId)],
+);
+
+export const customerTags = pgTable(
+  "customer_tags",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull(),
+    accountId: uuid("account_id").notNull(),
+    tag: text("tag").notNull(),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("customer_tags_uq").on(t.accountId, t.tag)],
+);
+
+export const customerNotes = pgTable("customer_notes", {
+  id: id(),
+  shopId: uuid("shop_id").notNull(),
+  accountId: uuid("account_id").notNull(),
+  category: text("category").notNull().$type<"preference" | "service" | "delivery" | "general">(),
+  body: text("body").notNull(),
+  visibility: text("visibility").notNull().default("staff").$type<"staff" | "managers">(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+  deletedBy: uuid("deleted_by").references(() => users.id),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+});
+
+export type AutomationTrigger = "low_stock" | "sale_completed" | "purchase_received" | "new_customer" | "payment_completed" | "large_outstanding_balance" | "customer_inactive";
+export type AutomationAction = "create_task" | "request_approval" | "recommend_reorder" | "notify_team";
+export type AutomationStatus = "active" | "paused" | "disabled" | "failed";
+
+export const automations = pgTable("automations", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  shopId: uuid("shop_id").notNull(),
+  name: text("name").notNull(),
+  trigger: text("trigger").notNull().$type<AutomationTrigger>(),
+  conditions: jsonb("conditions").notNull().default({}).$type<Record<string, unknown>>(),
+  action: text("action").notNull().$type<AutomationAction>(),
+  actionConfig: jsonb("action_config").notNull().default({}).$type<Record<string, unknown>>(),
+  status: text("status").notNull().default("active").$type<AutomationStatus>(),
+  ownerUserId: uuid("owner_user_id").notNull().references(() => users.id),
+  maxRunsPerHour: integer("max_runs_per_hour").notNull().default(20),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const automationRuns = pgTable(
+  "automation_runs",
+  {
+    id: id(),
+    automationId: uuid("automation_id").notNull().references(() => automations.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    trigger: text("trigger").notNull(),
+    eventKey: text("event_key").notNull(),
+    correlationId: text("correlation_id"),
+    depth: integer("depth").notNull().default(0),
+    status: text("status").notNull().$type<"succeeded" | "skipped" | "failed">(),
+    input: jsonb("input").notNull().default({}).$type<Record<string, unknown>>(),
+    result: jsonb("result").$type<Record<string, unknown> | null>(),
+    error: text("error"),
+    attempt: integer("attempt").notNull().default(1),
+    durationMs: integer("duration_ms").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("automation_runs_dedupe_uq").on(t.automationId, t.eventKey, t.attempt)],
+);
+
+export const automationCursors = pgTable("automation_cursors", {
+  name: text("name").primaryKey(),
+  lastCreatedAt: timestamp("last_created_at", { withTimezone: true }).notNull(),
+  lastId: uuid("last_id"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const commerceTasks = pgTable(
+  "commerce_tasks",
+  {
+    id: id(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    kind: text("kind").notNull().$type<"task" | "approval_request" | "recommendation" | "alert">(),
+    title: text("title").notNull(),
+    body: jsonb("body").notNull().default({}).$type<Record<string, unknown>>(),
+    source: text("source").notNull().$type<"automation" | "intelligence" | "user" | "system">(),
+    automationId: uuid("automation_id"),
+    relatedType: text("related_type"),
+    relatedId: uuid("related_id"),
+    status: text("status").notNull().default("open").$type<"open" | "done" | "dismissed">(),
+    dedupeKey: text("dedupe_key").notNull(),
+    resolvedBy: uuid("resolved_by").references(() => users.id),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("commerce_tasks_dedupe_uq").on(t.shopId, t.dedupeKey)],
+);
+
+export const commerceImports = pgTable("commerce_imports", {
+  id: id(),
+  merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+  shopId: uuid("shop_id").notNull().references(() => shops.id),
+  kind: text("kind").notNull().$type<"products" | "suppliers" | "opening_stock">(),
+  status: text("status").notNull().default("preview").$type<"preview" | "approved" | "processing" | "completed" | "failed" | "cancelled">(),
+  fileHash: text("file_hash").notNull(),
+  rows: jsonb("rows").notNull().$type<Record<string, unknown>[]>(),
+  errors: jsonb("errors").notNull().default([]).$type<{ row: number; field: string; code: string }[]>(),
+  duplicates: jsonb("duplicates").notNull().default([]).$type<{ row: number; key: string }[]>(),
+  totalRows: integer("total_rows").notNull(),
+  processedRows: integer("processed_rows").notNull().default(0),
+  appliedRows: integer("applied_rows").notNull().default(0),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  approvedBy: uuid("approved_by").references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------- marketplace (Phase 21)
+
+export const MARKETPLACE_CATEGORY_KINDS = ["supplier", "logistics", "business_service", "technology", "professional"] as const;
+export type MarketplaceCategoryKind = (typeof MARKETPLACE_CATEGORY_KINDS)[number];
+
+export const marketplaceCategories = pgTable("marketplace_categories", {
+  id: id(),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  nameAr: text("name_ar"),
+  description: text("description"),
+  kind: text("kind").notNull().$type<MarketplaceCategoryKind>(),
+  icon: text("icon"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const PROVIDER_STATUSES = ["applied", "under_review", "verified", "active", "suspended", "revoked"] as const;
+export type ProviderStatus = (typeof PROVIDER_STATUSES)[number];
+
+export const marketplaceProviders = pgTable(
+  "marketplace_providers",
+  {
+    id: id(),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    name: text("name").notNull(),
+    nameSearch: text("name_search").notNull().default(""),
+    slug: text("slug").notNull().unique(),
+    description: text("description"),
+    logoUrl: text("logo_url"),
+    categoryCodes: jsonb("category_codes").notNull().default([]).$type<string[]>(),
+    businessRegistration: text("business_registration"),
+    ice: text("ice"),
+    phone: text("phone").notNull(),
+    email: text("email").notNull(),
+    supportEmail: text("support_email"),
+    operatingRegions: jsonb("operating_regions").notNull().default([]).$type<string[]>(),
+    status: text("status").notNull().default("applied").$type<ProviderStatus>(),
+    statusReason: text("status_reason"),
+    verificationTier: text("verification_tier").notNull().default("standard").$type<"basic" | "standard" | "certified">(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    verifiedBy: uuid("verified_by").references(() => users.id),
+    ratingAvg: integer("rating_avg").notNull().default(0),
+    ratingCount: integer("rating_count").notNull().default(0),
+    orderCount: integer("order_count").notNull().default(0),
+    commissionRateBp: integer("commission_rate_bp").notNull().default(200),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("marketplace_providers_status_idx").on(t.status, t.ratingAvg),
+    index("marketplace_providers_name_search_idx").on(t.nameSearch),
+  ],
+);
+
+export const marketplaceProviderVerifications = pgTable("marketplace_provider_verifications", {
+  id: id(),
+  providerId: uuid("provider_id").notNull().references(() => marketplaceProviders.id),
+  fromStatus: text("from_status").$type<ProviderStatus>(),
+  toStatus: text("to_status").notNull().$type<ProviderStatus>(),
+  actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+  tier: text("tier").notNull().$type<"basic" | "standard" | "certified">(),
+  documentsVerified: jsonb("documents_verified").notNull().default([]).$type<string[]>(),
+  notes: text("notes"),
+  createdAt: createdAt(),
+});
+
+export const LISTING_STATUSES = ["draft", "published", "archived"] as const;
+export type ListingStatus = (typeof LISTING_STATUSES)[number];
+
+export const marketplaceListings = pgTable(
+  "marketplace_listings",
+  {
+    id: id(),
+    providerId: uuid("provider_id").notNull().references(() => marketplaceProviders.id),
+    categoryCode: text("category_code").notNull().references(() => marketplaceCategories.code),
+    title: text("title").notNull(),
+    titleSearch: text("title_search").notNull().default(""),
+    description: text("description"),
+    unit: text("unit").notNull().default("unit"),
+    minOrderQtyMilli: money("min_order_qty_milli").notNull().default(1000),
+    priceMinor: money("price_minor"),
+    pricingModel: text("pricing_model").notNull().default("fixed").$type<"fixed" | "quote_required" | "tiered">(),
+    currency: text("currency").notNull().default("MAD"),
+    leadTimeDays: integer("lead_time_days").notNull().default(1),
+    status: text("status").notNull().default("published").$type<ListingStatus>(),
+    inventorySyncEnabled: boolean("inventory_sync_enabled").notNull().default(false),
+    metadata: jsonb("metadata").notNull().default({}),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("marketplace_listings_provider_idx").on(t.providerId, t.status),
+    index("marketplace_listings_search_idx").on(t.categoryCode, t.status),
+  ],
+);
+
+export const marketplaceOffers = pgTable("marketplace_offers", {
+  id: id(),
+  listingId: uuid("listing_id").notNull().references(() => marketplaceListings.id),
+  title: text("title").notNull(),
+  description: text("description"),
+  discountBp: integer("discount_bp"),
+  fixedPriceMinor: money("fixed_price_minor"),
+  minQuantityMilli: money("min_quantity_milli").notNull().default(1000),
+  validFrom: timestamp("valid_from", { withTimezone: true }).notNull().defaultNow(),
+  validUntil: timestamp("valid_until", { withTimezone: true }),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const QUOTE_STATUSES = ["requested", "quoted", "accepted", "rejected", "expired", "cancelled"] as const;
+export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
+
+export const marketplaceQuotes = pgTable(
+  "marketplace_quotes",
+  {
+    id: id(),
+    reference: text("reference").notNull().unique(),
+    providerId: uuid("provider_id").notNull().references(() => marketplaceProviders.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    listingId: uuid("listing_id").references(() => marketplaceListings.id),
+    status: text("status").notNull().default("requested").$type<QuoteStatus>(),
+    version: integer("version").notNull().default(1),
+    requestNotes: text("request_notes"),
+    providerNotes: text("provider_notes"),
+    subtotalMinor: money("subtotal_minor").notNull().default(0),
+    taxMinor: money("tax_minor").notNull().default(0),
+    shippingMinor: money("shipping_minor").notNull().default(0),
+    totalMinor: money("total_minor").notNull().default(0),
+    currency: text("currency").notNull().default("MAD"),
+    validUntil: timestamp("valid_until", { withTimezone: true }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedBy: uuid("accepted_by").references(() => users.id),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("marketplace_quotes_shop_idx").on(t.shopId, t.status),
+    index("marketplace_quotes_provider_idx").on(t.providerId, t.status),
+  ],
+);
+
+export const marketplaceQuoteLines = pgTable(
+  "marketplace_quote_lines",
+  {
+    id: id(),
+    quoteId: uuid("quote_id").notNull().references(() => marketplaceQuotes.id),
+    listingId: uuid("listing_id").references(() => marketplaceListings.id),
+    description: text("description").notNull(),
+    qtyMilli: money("qty_milli").notNull(),
+    unit: text("unit").notNull(),
+    unitPriceMinor: money("unit_price_minor").notNull(),
+    lineTotalMinor: money("line_total_minor").notNull(),
+  },
+  (t) => [index("marketplace_quote_lines_quote_idx").on(t.quoteId)],
+);
+
+export const MARKETPLACE_ORDER_STATUSES = ["draft", "submitted", "confirmed", "processing", "fulfilling", "completed", "cancelled", "disputed"] as const;
+export type MarketplaceOrderStatus = (typeof MARKETPLACE_ORDER_STATUSES)[number];
+
+export const marketplaceOrders = pgTable(
+  "marketplace_orders",
+  {
+    id: id(),
+    orderNumber: text("order_number").notNull().unique(),
+    providerId: uuid("provider_id").notNull().references(() => marketplaceProviders.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    merchantId: uuid("merchant_id").notNull().references(() => merchants.id),
+    quoteId: uuid("quote_id").references(() => marketplaceQuotes.id),
+    purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id),
+    paymentId: uuid("payment_id").references(() => payments.id),
+    clientOperationId: text("client_operation_id").notNull(),
+    status: text("status").notNull().default("submitted").$type<MarketplaceOrderStatus>(),
+    subtotalMinor: money("subtotal_minor").notNull(),
+    shippingMinor: money("shipping_minor").notNull().default(0),
+    taxMinor: money("tax_minor").notNull().default(0),
+    totalMinor: money("total_minor").notNull(),
+    currency: text("currency").notNull().default("MAD"),
+    paymentStatus: text("payment_status").notNull().default("pending").$type<"pending" | "authorized" | "captured" | "refunded" | "failed">(),
+    fulfillmentStatus: text("fulfillment_status").notNull().default("unfulfilled").$type<"unfulfilled" | "partial" | "fulfilled" | "delivered">(),
+    shippingAddress: jsonb("shipping_address").$type<{ address?: string; area?: string; city?: string; phone?: string; recipientName?: string }>(),
+    deliveryNotes: text("delivery_notes"),
+    cancellationReason: text("cancellation_reason"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdBy: uuid("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("marketplace_orders_shop_op_uq").on(t.shopId, t.clientOperationId),
+    index("marketplace_orders_shop_status_idx").on(t.shopId, t.status),
+    index("marketplace_orders_provider_status_idx").on(t.providerId, t.status),
+  ],
+);
+
+export const marketplaceOrderLines = pgTable(
+  "marketplace_order_lines",
+  {
+    id: id(),
+    orderId: uuid("order_id").notNull().references(() => marketplaceOrders.id),
+    listingId: uuid("listing_id").references(() => marketplaceListings.id),
+    description: text("description").notNull(),
+    unit: text("unit").notNull(),
+    qtyMilli: money("qty_milli").notNull(),
+    unitPriceMinor: money("unit_price_minor").notNull(),
+    lineTotalMinor: money("line_total_minor").notNull(),
+    productId: uuid("product_id").references(() => products.id),
+  },
+  (t) => [index("marketplace_order_lines_order_idx").on(t.orderId)],
+);
+
+export const SHIPMENT_STATUSES = ["requested", "accepted", "pickup_scheduled", "picked_up", "in_transit", "delivered", "failed", "cancelled"] as const;
+export type ShipmentStatus = (typeof SHIPMENT_STATUSES)[number];
+
+export const marketplaceShipments = pgTable(
+  "marketplace_shipments",
+  {
+    id: id(),
+    orderId: uuid("order_id").notNull().references(() => marketplaceOrders.id),
+    carrierProviderId: uuid("carrier_provider_id").references(() => marketplaceProviders.id),
+    trackingReference: text("tracking_reference").notNull().unique(),
+    status: text("status").notNull().default("requested").$type<ShipmentStatus>(),
+    estimatedDeliveryAt: timestamp("estimated_delivery_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    proofOfDeliveryUrl: text("proof_of_delivery_url"),
+    recipientSignatureName: text("recipient_signature_name"),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("marketplace_shipments_order_idx").on(t.orderId)],
+);
+
+export const marketplaceShipmentEvents = pgTable(
+  "marketplace_shipment_events",
+  {
+    id: id(),
+    shipmentId: uuid("shipment_id").notNull().references(() => marketplaceShipments.id),
+    fromStatus: text("from_status").$type<ShipmentStatus>(),
+    toStatus: text("to_status").notNull().$type<ShipmentStatus>(),
+    location: text("location"),
+    description: text("description").notNull(),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("marketplace_shipment_events_shipment_idx").on(t.shipmentId, t.createdAt)],
+);
+
+export const marketplaceCommissions = pgTable(
+  "marketplace_commissions",
+  {
+    id: id(),
+    orderId: uuid("order_id").notNull().references(() => marketplaceOrders.id),
+    providerId: uuid("provider_id").notNull().references(() => marketplaceProviders.id),
+    ruleVersion: text("rule_version").notNull().default("v1"),
+    rateBp: integer("rate_bp").notNull(),
+    orderAmountMinor: money("order_amount_minor").notNull(),
+    commissionAmountMinor: money("commission_amount_minor").notNull(),
+    status: text("status").notNull().default("pending").$type<"pending" | "cleared" | "waived" | "refunded">(),
+    settlementBatchId: uuid("settlement_batch_id").references(() => settlementBatches.id),
+    clearedAt: timestamp("cleared_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("marketplace_commissions_order_uq").on(t.orderId),
+    index("marketplace_commissions_provider_idx").on(t.providerId, t.status),
+  ],
+);
+
+export const marketplaceReviews = pgTable(
+  "marketplace_reviews",
+  {
+    id: id(),
+    orderId: uuid("order_id").notNull().references(() => marketplaceOrders.id),
+    providerId: uuid("provider_id").notNull().references(() => marketplaceProviders.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    authorUserId: uuid("author_user_id").notNull().references(() => users.id),
+    rating: integer("rating").notNull(),
+    title: text("title"),
+    body: text("body"),
+    providerReply: text("provider_reply"),
+    repliedAt: timestamp("replied_at", { withTimezone: true }),
+    repliedBy: uuid("replied_by").references(() => users.id),
+    status: text("status").notNull().default("published").$type<"published" | "flagged" | "removed">(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("marketplace_reviews_order_uq").on(t.orderId),
+    index("marketplace_reviews_provider_idx").on(t.providerId, t.status, t.rating),
+  ],
+);
+
+export const DISPUTE_STATUSES = ["open", "under_review", "waiting_for_information", "resolved", "rejected", "closed"] as const;
+export type DisputeStatus = (typeof DISPUTE_STATUSES)[number];
+
+export const marketplaceDisputes = pgTable(
+  "marketplace_disputes",
+  {
+    id: id(),
+    reference: text("reference").notNull().unique(),
+    orderId: uuid("order_id").notNull().references(() => marketplaceOrders.id),
+    shopId: uuid("shop_id").notNull().references(() => shops.id),
+    providerId: uuid("provider_id").notNull().references(() => marketplaceProviders.id),
+    openedBy: uuid("opened_by").notNull().references(() => users.id),
+    reason: text("reason").notNull().$type<"damaged_goods" | "missing_items" | "wrong_items" | "late_delivery" | "service_unperformed" | "billing_discrepancy" | "other">(),
+    claimAmountMinor: money("claim_amount_minor").notNull(),
+    status: text("status").notNull().default("open").$type<DisputeStatus>(),
+    assignedAdminId: uuid("assigned_admin_id").references(() => users.id),
+    resolution: text("resolution"),
+    resolutionAction: text("resolution_action").$type<"refund_full" | "refund_partial" | "replacement" | "rejected" | "mutual_agreement">(),
+    resolvedAmountMinor: money("resolved_amount_minor"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("marketplace_disputes_order_idx").on(t.orderId),
+    index("marketplace_disputes_status_idx").on(t.status, t.createdAt),
+  ],
+);
+
+export const marketplaceDisputeEvents = pgTable(
+  "marketplace_dispute_events",
+  {
+    id: id(),
+    disputeId: uuid("dispute_id").notNull().references(() => marketplaceDisputes.id),
+    actorUserId: uuid("actor_user_id").notNull().references(() => users.id),
+    kind: text("kind").notNull(),
+    body: text("body").notNull(),
+    attachments: jsonb("attachments").notNull().default([]).$type<string[]>(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("marketplace_dispute_events_dispute_idx").on(t.disputeId, t.createdAt)],
+);
+

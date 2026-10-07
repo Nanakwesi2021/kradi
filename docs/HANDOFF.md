@@ -1,6 +1,6 @@
-# Handoff (2026-10-05, after Phase 16)
+# Handoff (2026-10-06, after Phase 20)
 
-State: version 0.16.0 (Phase 14 repaired + Phase 16). All gates green: `npx tsc --noEmit`, `npx eslint .`, `npx vitest run` (389 passed, 22 skipped = PERF/PostgreSQL-gated), `npx next build`, `node scripts/check-bundle.mjs`. Phase 15 does not exist in this repository.
+State: version 0.20.0 (Phases 17–20 on top of the Phase 16 baseline below). Gate results for this version: docs/PHASE_20_COMMERCE_OS_READINESS_REPORT.md. Baseline at 0.16.0 (Phase 14 repaired + Phase 16): All gates green: `npx tsc --noEmit`, `npx eslint .`, `npx vitest run` (389 passed, 22 skipped = PERF/PostgreSQL-gated), `npx next build`, `node scripts/check-bundle.mjs`. Phase 15 does not exist in this repository.
 
 ## Start
 
@@ -40,7 +40,7 @@ DATABASE_URL=postgres://… PG_LOAD=1 KREDI_DB_POOL_MAX=20 npx vitest run tests/
 scripts/dr-drill.sh <socket-dir> <source-db> <restore-db>
 ```
 
-Scheduler (production): `POST /api/internal/jobs/{notifications|webhooks}` every minute, `integrity`, `intelligence` and `finance` every 15 min (`integrity?full=1` nightly), `maintenance` hourly, with `Authorization: Bearer $KREDI_CRON_SECRET`.
+Scheduler (production): `POST /api/internal/jobs/{notifications|webhooks}` every minute, `integrity`, `intelligence` and `finance` every 15 min (`integrity?full=1` nightly), `commerce` every 5 min, `maintenance` hourly, with `Authorization: Bearer $KREDI_CRON_SECRET`.
 
 ## Open items (from the Phase 16 report)
 
@@ -59,3 +59,26 @@ Scheduler (production): `POST /api/internal/jobs/{notifications|webhooks}` every
 - Tests: `tests/phase17/`. PostgreSQL load: `PG_LOAD=1 DATABASE_URL=… npx vitest run tests/phase17/pg.finance.test.ts` → `docs/perf/phase17-finance.json`.
 - **Deploying 0016 needs a refund pause** (FINANCIAL_MIGRATION_RUNBOOK.md).
 - Finance runbooks: FINANCIAL_OPERATIONS_RUNBOOK, RECONCILIATION_RUNBOOK, SETTLEMENT_RUNBOOK.
+
+## Phase 18: intelligence
+
+- Report: [PHASE_18_INTELLIGENCE_READINESS_REPORT.md](PHASE_18_INTELLIGENCE_READINESS_REPORT.md). Registry: [MODEL_REGISTRY.md](MODEL_REGISTRY.md). Evaluation: [MODEL_EVALUATION.md](MODEL_EVALUATION.md).
+- Code: `src/server/intelligence/{registry,features,health,repayment,evaluation,feedback}.ts`, `src/server/finance/assist.ts`; migration `drizzle/0017_phase18_intelligence.sql`.
+- Predictive models run in **shadow** only. Promote only per MODEL_GOVERNANCE.md, with real outcomes.
+- Evaluation (synthetic): `npx vitest run tests/phase18/eval.test.ts tests/phase18/golden.test.ts` → `docs/perf/phase18-*.json`.
+- `kredi_load` (local Postgres) cannot take new migrations: it applied a draft 0015. Recreate it before the next load test.
+
+
+## Phase 19: network
+
+- Report: [PHASE_19_NETWORK_READINESS_REPORT.md](PHASE_19_NETWORK_READINESS_REPORT.md). Code: `src/server/network/`; migration `drizzle/0018_phase19_network.sql`. Flags `network_connections`, `network_directory`, `partner_platform` (all off).
+- Runbooks: NETWORK_OPERATIONS_RUNBOOK, PARTNER_OPERATIONS_RUNBOOK, NETWORK_INCIDENT_RESPONSE.
+
+## Phase 20: commerce OS
+
+- Report: [PHASE_20_COMMERCE_OS_READINESS_REPORT.md](PHASE_20_COMMERCE_OS_READINESS_REPORT.md). Architecture: COMMERCE_DOMAIN_ARCHITECTURE.md and the 14 linked documents.
+- Code: `src/server/commerce/`, UI `src/features/commerce/`, pages `/m/pos`, `/m/more/commerce/*`, `/admin/commerce`, API `/api/m/commerce/*`; migration `drizzle/0019_phase20_commerce.sql`.
+- Flags `commerce_os`, `commerce_enterprise` (off) + plan entitlement (`subscription_plans.features`, or the setting `commerce_implicit_plan_features`) + owner activation.
+- Scheduler: add `POST /api/internal/jobs/commerce` every 5 minutes (until it runs, admin health shows it as stale — WARNING).
+- Sync protocol is now 3 (`sale` operation); older devices keep working.
+- Tests: `tests/phase20/`; load: `PERF=1 npx vitest run tests/phase20/perf.test.ts` → `docs/perf/phase20-commerce.json`.

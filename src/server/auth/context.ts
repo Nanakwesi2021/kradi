@@ -40,6 +40,8 @@ export interface ShopSettings {
   status: "active" | "suspended" | "closed" | "restricted";
   /** Phase 13: optional region of the shop's organization. */
   regionId?: string | null;
+  /** Phase 19: synthetic partner-testing shop. */
+  isSandbox?: boolean;
 }
 
 /** An actor acting inside one shop, with a verified staff role there. */
@@ -89,6 +91,7 @@ export async function loadMerchantContext(db: Executor, actor: Actor): Promise<M
       maxTransactionMinor: row.shop.maxTransactionMinor,
       status: shopStatus,
       regionId: row.shop.regionId,
+      isSandbox: row.shop.isSandbox,
     },
   };
 }

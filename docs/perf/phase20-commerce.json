@@ -1,0 +1,76 @@
+{
+  "measuredAt": "2026-10-06T18:22:02.295Z",
+  "environment": {
+    "database": "PGlite (PostgreSQL 16, in-process WASM, single-threaded)",
+    "node": "v24.14.1",
+    "catalog": 10000,
+    "sales": 420,
+    "cashiers": 3
+  },
+  "productSearchMs": {
+    "n": 40,
+    "p50": 46.3,
+    "p95": 59.2,
+    "max": 87.9
+  },
+  "barcodeLookupMs": {
+    "n": 40,
+    "p50": 11.2,
+    "p95": 19.7,
+    "max": 31.6
+  },
+  "checkoutMs": {
+    "linesPerSale": 3,
+    "mix": "1/3 cash, 1/3 credit, 1/3 mixed",
+    "n": 400,
+    "p50": 56.9,
+    "p95": 93.7,
+    "max": 193.3
+  },
+  "returnMs": {
+    "n": 30,
+    "p50": 43.9,
+    "p95": 51,
+    "max": 51.6
+  },
+  "stockList200Ms": {
+    "n": 20,
+    "p50": 57.9,
+    "p95": 82.6,
+    "max": 82.6
+  },
+  "salesReport30dMs": {
+    "n": 10,
+    "p50": 23.8,
+    "p95": 34.1,
+    "max": 34.1
+  },
+  "ledgerCreditMs": {
+    "alone": {
+      "n": 30,
+      "p50": 11.9,
+      "p95": 14.1,
+      "max": 14.6
+    },
+    "interleavedWithSalesReport": {
+      "n": 30,
+      "p50": 12.4,
+      "p95": 17.4,
+      "max": 20.9
+    }
+  },
+  "invariantsAfterLoad": {
+    "bad_total": 0,
+    "bad_tender": 0,
+    "bad_lines": 0,
+    "tender_cash": 165816,
+    "cash_rows": 165816,
+    "tender_credit": 208974,
+    "credit_rows": 208974,
+    "dup_ledger": 0,
+    "bad_balance": 0,
+    "ret_credit": 2736,
+    "ret_ledger": 2736
+  },
+  "inventoryReconciliationFindings": 0
+}

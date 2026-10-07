@@ -383,8 +383,12 @@ export function postCredit(db: Db, ctx: MerchantContext, accountId: string, inpu
   });
 }
 
-/** "provider_refund" is set only by the payment service after a verified provider refund, never by the API. */
-export type ReversalArgs = Omit<ReversalInput, "reason"> & { reason: ReversalInput["reason"] | "provider_refund" };
+/**
+ * Internal reasons, never accepted from the API: "provider_refund" (payment service, after a
+ * verified provider refund) and "sale_return" (commerce returns service, Phase 20: the credit
+ * part of a returned sale is reversed, with a replacement for what remains owed).
+ */
+export type ReversalArgs = Omit<ReversalInput, "reason"> & { reason: ReversalInput["reason"] | "provider_refund" | "sale_return" };
 
 /** Merchant input is cash only (validation); verified provider payments carry their real method. */
 export type PaymentMethod = "cash" | "card" | "mobile_wallet" | "bank_transfer" | "other";
@@ -454,7 +458,7 @@ export async function reverseTransaction(
         replayed: true,
       };
     }
-    if (input.replacementAmountMinor !== undefined && input.reason !== "wrong_amount") {
+    if (input.replacementAmountMinor !== undefined && input.reason !== "wrong_amount" && input.reason !== "sale_return") {
       throw new AppError("VALIDATION", { fields: { replacementAmountMinor: "only_for_wrong_amount" } });
     }
     if (input.reason === "other" && !input.comment) {

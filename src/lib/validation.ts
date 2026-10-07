@@ -75,6 +75,43 @@ const payment = z
   .strict();
 const cashSale = z.object({ amountMinor, note, operationId, ...clientContext }).strict();
 
+/**
+ * Phase 20 POS sale (online checkout and offline sync). Products and
+ * quantities; prices are resolved on the server (an offline device may send
+ * the price it showed, which is accepted and flagged when it differs).
+ */
+const qtyMilli = z.number().int().positive().max(1_000_000_000);
+const saleLine = z
+  .object({
+    productId: z.string().uuid().optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+    qtyMilli,
+    unitPriceMinor: z.number().int().nonnegative().max(100_000_000).optional(),
+    discountMinor: z.number().int().nonnegative().max(100_000_000).optional(),
+  })
+  .strict()
+  .refine((l) => Boolean(l.productId) !== Boolean(l.name), "product_or_name");
+const saleTender = z
+  .object({
+    cashMinor: z.number().int().nonnegative().max(1_000_000_000),
+    creditMinor: z.number().int().nonnegative().max(1_000_000_000),
+    cashSessionId: z.string().uuid().optional(),
+    notify: z.boolean().optional(),
+    overrideLimit: z.boolean().optional(),
+    overrideReason: z.string().trim().min(3).max(200).optional(),
+  })
+  .strict();
+const saleBody = z
+  .object({
+    operationId,
+    lines: z.array(saleLine).min(1).max(100),
+    promotionId: z.string().uuid().optional(),
+    cartDiscountMinor: z.number().int().nonnegative().max(1_000_000_000).optional(),
+    tender: saleTender,
+    ...clientContext,
+  })
+  .strict();
+
 const reversalBody = z
   .object({
     reason: z.enum(["wrong_amount", "wrong_customer", "duplicate", "other"]),
@@ -102,6 +139,7 @@ const syncCustomer = z
 
 export const schemas = {
   credit,
+  sale: saleBody,
   payment,
   cashSale,
   requestOtp: z.object({ phone }),
@@ -188,6 +226,7 @@ export const schemas = {
             z.object({ kind: z.literal("payment"), accountId: uuid.optional(), accountRef: operationId.optional(), body: payment }).strict(),
             z.object({ kind: z.literal("cashSale"), body: cashSale }).strict(),
             z.object({ kind: z.literal("reversal"), transactionId: uuid, body: reversalBody }).strict(),
+            z.object({ kind: z.literal("sale"), accountId: uuid.optional(), accountRef: operationId.optional(), body: saleBody.extend({ tender: saleTender.omit({ cashSessionId: true, overrideLimit: true, overrideReason: true }) }) }).strict(),
           ]),
         )
         .min(1)
@@ -202,6 +241,8 @@ export const schemas = {
         if ((o.kind === "createCustomer" || o.kind === "reversal" || ("accountRef" in o && o.accountRef)) && (v.protocol ?? 1) < 2) {
           ctx.addIssue({ code: "custom", path: ["operations", i, "kind"], message: "protocol" });
         }
+        if (o.kind === "sale" && (v.protocol ?? 1) < 3) ctx.addIssue({ code: "custom", path: ["operations", i, "kind"], message: "protocol" });
+        if (o.kind === "sale" && o.accountId && o.accountRef) ctx.addIssue({ code: "custom", path: ["operations", i, "accountId"], message: "target" });
       });
     }),
 } as const;

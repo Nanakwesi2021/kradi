@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { createHmac } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db, Executor } from "../db/client";
-import { domainEvents, webhookDeliveries, webhooks } from "../db/schema";
+import { domainEvents, merchantPartnerInstallations, partnerApps, webhookDeliveries, webhooks } from "../db/schema";
 import { decryptAtRest } from "../secret";
 import { log } from "../log";
 import { inc } from "../metrics";
@@ -30,7 +30,7 @@ import { currentContext, newSpanId, traceparent } from "../observability/context
  * a failing endpoint never blocks or fails a financial operation.
  */
 
-export const WEBHOOK_EVENT_TYPES = ["CreditPosted", "PaymentPosted", "TransactionReversed", "CustomerCreated", "DigitalPaymentSucceeded", "DigitalPaymentFailed", "PaymentRefunded"] as const;
+export const WEBHOOK_EVENT_TYPES = ["CreditPosted", "PaymentPosted", "TransactionReversed", "CustomerCreated", "DigitalPaymentSucceeded", "DigitalPaymentFailed", "PaymentRefunded", "NetworkConnectionCreated", "NetworkConnectionRevoked"] as const;
 export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
 
 /** Public, versioned payload: an allow-list of fields, never internal flags or free text. */
@@ -75,20 +75,41 @@ export function publicPayload(event: { id: string; type: string; shopId: string;
   return { id: event.id, type: event.type, version: WEBHOOK_PAYLOAD_VERSION, shopId: event.shopId, objectId: event.aggregateId, createdAt: event.createdAt.toISOString(), data };
 }
 
+/**
+ * Phase 19 §44: what a PARTNER endpoint receives — identifiers only. The
+ * partner fetches what its scopes allow through the partner API, where the
+ * access is checked and logged.
+ */
+export function partnerPayload(event: { id: string; type: string; shopId: string; aggregateId: string; createdAt: Date }) {
+  return { id: event.id, type: event.type, version: WEBHOOK_PAYLOAD_VERSION, shopId: event.shopId, objectId: event.aggregateId, createdAt: event.createdAt.toISOString() };
+}
+
 export async function enqueueWebhooksForEvent(tx: Executor, event: typeof domainEvents.$inferSelect): Promise<number> {
   if (!(WEBHOOK_EVENT_TYPES as readonly string[]).includes(event.type)) return 0;
   const hooks = await tx
-    .select({ id: webhooks.id, events: webhooks.events })
+    .select({ id: webhooks.id, events: webhooks.events, partnerAppId: webhooks.partnerAppId })
     .from(webhooks)
     .where(and(eq(webhooks.shopId, event.shopId), inArray(webhooks.status, ["active", "failing"])))
     .limit(20);
-  const targets = hooks.filter((h) => !h.events?.length || h.events.includes("*") || h.events.includes(event.type));
+  let targets = hooks.filter((h) => !h.events?.length || h.events.includes("*") || h.events.includes(event.type));
+  // Partner endpoints only while the installation is active and holds webhook:receive.
+  const partnerIds = targets.filter((h) => h.partnerAppId).map((h) => h.partnerAppId!);
+  if (partnerIds.length) {
+    const ok = await tx
+      .select({ partnerAppId: merchantPartnerInstallations.partnerAppId })
+      .from(merchantPartnerInstallations)
+      .innerJoin(partnerApps, eq(partnerApps.id, merchantPartnerInstallations.partnerAppId))
+      .where(and(eq(merchantPartnerInstallations.shopId, event.shopId), eq(merchantPartnerInstallations.status, "active"), inArray(merchantPartnerInstallations.partnerAppId, partnerIds), inArray(partnerApps.lifecycleStatus, ["sandbox", "active"]), sql`${merchantPartnerInstallations.scopes} ? 'webhook:receive'`, sql`${partnerApps.scopes} ? 'webhook:receive'`));
+    const allowed = new Set(ok.map((r) => r.partnerAppId));
+    targets = targets.filter((h) => !h.partnerAppId || allowed.has(h.partnerAppId));
+  }
   if (!targets.length) return 0;
   const payload = publicPayload(event);
+  const minimal = partnerPayload(event);
   const traceId = currentContext()?.traceId ?? null;
   const rows = await tx
     .insert(webhookDeliveries)
-    .values(targets.map((h) => ({ webhookId: h.id, shopId: event.shopId, eventId: event.id, eventType: event.type, requestPayload: payload, traceId })))
+    .values(targets.map((h) => ({ webhookId: h.id, shopId: event.shopId, eventId: event.id, eventType: event.type, requestPayload: h.partnerAppId ? minimal : payload, traceId })))
     .onConflictDoNothing()
     .returning({ id: webhookDeliveries.id });
   return rows.length;

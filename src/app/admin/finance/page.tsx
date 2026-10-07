@@ -5,6 +5,7 @@ import { pageTitle } from "@/server/page";
 import { financeOverview } from "@/server/finance/overview";
 import { moneyTrace } from "@/server/finance/trace";
 import { searchPayments } from "@/server/finance/search";
+import { reconciliationAssist } from "@/server/finance/assist";
 import { AppError } from "@/server/errors";
 import { AdminForbidden } from "@/features/admin/Forbidden";
 import { AdminTable, FilterForm, Kpi, Notice, Pill, Section } from "@/features/admin/ui";
@@ -29,6 +30,8 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
   const found = sp.q !== undefined ? await searchPayments(db, actor, { q: sp.q || undefined, reconciliation: sp.rec === "matched" || sp.rec === "exception" || sp.rec === "unreconciled" ? sp.rec : undefined }) : null;
   const openBy = (sev: string) => o.exceptions.counts.filter((c) => c.severity === sev && ["open", "investigating", "escalated"].includes(c.status)).reduce((s, c) => s + c.n, 0);
   const canAct = can?.("finance.reconcile") ?? false;
+  // Phase 18: deterministic priority, explanation and candidates (read-only, audited view). Only when there is a queue.
+  const assist = o.exceptions.open.length ? await reconciliationAssist(db, actor!, { limit: 20 }) : null;
   const canApprove = can?.("finance.approve") ?? false;
   const canConfigure = can?.("finance.configure") ?? false;
 
@@ -64,6 +67,37 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
           </div>
         ) : null}
       </Section>
+
+      {assist ? (
+        <Section title={t("fin.queue")} id="queue">
+          <Notice tone="neutral">{t("fin.queueNote", { version: assist.version })}</Notice>
+          <div className="stack-sm" style={{ gap: 10 }}>
+            {assist.items.map((x) => (
+              <article key={x.reference} className="card pad stack-sm" style={{ gap: 6 }}>
+                <div className="between" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <strong>
+                    <Pill tone={x.priority === "CRITICAL" ? "err" : x.priority === "HIGH" ? "warn" : "neutral"}>{t(`fin.p_${x.priority}` as Parameters<typeof t>[0])}</Pill> <Ref>{x.reference}</Ref> <span className="mono cap">{x.type}</span>
+                  </strong>
+                  <span className="cap mono" dir="ltr">
+                    {x.score} = {x.scoreParts.severity} + {x.scoreParts.amount} + {x.scoreParts.age} + {x.scoreParts.repetition}
+                  </span>
+                </div>
+                <p className="t2" style={{ margin: 0 }}>{x.explanation.meaning}</p>
+                <p className="cap" style={{ margin: 0 }}>{t("fin.firstCheck")}: {x.explanation.firstCheck}</p>
+                {x.suggestions.length ? (
+                  <ul className="cap" style={{ margin: 0, paddingInlineStart: 18 }}>
+                    {x.suggestions.map((g) => (
+                      <li key={g.id}>
+                        {t("fin.candidate")}: <span className="mono" dir="ltr">{g.reference ?? g.id.slice(0, 8)}</span> · <Mad minor={g.amountMinor} locale={locale} /> · {g.status} · {g.hoursApart} h · {g.why}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </article>
+            ))}
+          </div>
+        </Section>
+      ) : null}
 
       <Section title={t("fin.exceptions")} id="exceptions">
         <AdminTable

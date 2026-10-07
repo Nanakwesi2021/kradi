@@ -65,6 +65,14 @@ export const ADMIN_PERMISSIONS = [
   "intelligence.review",
   /** AI usage, cost and provider status. */
   "ai.view",
+  /** Phase 18: deploy, shadow, roll back or retire a model version (registry). Step-up. */
+  "intelligence.manage",
+  /** Phase 19: network overview, partners, memberships, aggregate metrics (never customer relationships). */
+  "network.view",
+  /** Phase 19: review partners, rotate secrets, suspend or restore partners and memberships. Step-up. */
+  "network.manage",
+  /** Phase 20: commerce overview — adoption counts, automation failures, inventory and cash exceptions. Read-only; no customer data. */
+  "commerce.view",
   /** Phase 13: plans and organization subscriptions (billing authority on the KREDI side). */
   "billing.manage",
   /** Phase 17: financial operations — read payments, settlement, reconciliation, journal, money trace. */
@@ -75,6 +83,11 @@ export const ADMIN_PERMISSIONS = [
   "finance.approve",
   /** Fee schedules, financial limits, period close. */
   "finance.configure",
+  // Phase 21: Marketplace
+  "marketplace.view",
+  "marketplace.verify",
+  "marketplace.manage",
+  "marketplace.dispute",
 ] as const;
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
 
@@ -86,6 +99,13 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
   /** Runs the platform day to day. No admin management, configuration changes, personal-data exports or corrections. */
   platform_admin: [
     ...VIEW_BASE,
+    "network.view",
+    "network.manage",
+    "commerce.view",
+    "marketplace.view",
+    "marketplace.verify",
+    "marketplace.manage",
+    "marketplace.dispute",
     "merchant.view",
     "merchant.suspend",
     "merchant.reactivate",
@@ -118,6 +138,11 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
   /** Keeps queues, providers and sync healthy. */
   operations_admin: [
     ...VIEW_BASE,
+    "commerce.view",
+    "marketplace.view",
+    "marketplace.verify",
+    "marketplace.manage",
+    "marketplace.dispute",
     "merchant.view",
     "shop.view",
     "staff.view",
@@ -139,6 +164,9 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
   /** Answers merchants and customers. Sees masked phone numbers only. */
   support_admin: [
     "dashboard.view",
+    "commerce.view",
+    "marketplace.view",
+    "marketplace.dispute",
     "merchant.view",
     "shop.view",
     "staff.view",
@@ -178,6 +206,8 @@ const MATRIX: Record<AdminRole, AdminPermission[]> = {
   /** Watches access and abuse; can stop a merchant, cannot touch money. */
   security_admin: [
     ...VIEW_BASE,
+    "network.view",
+    "network.manage",
     "merchant.view",
     "merchant.suspend",
     "shop.view",
@@ -211,6 +241,8 @@ export function permissionsOf(role: AdminRole): AdminPermission[] {
 
 /** Actions that need a fresh proof of phone possession (step-up), §54–55. */
 export const STEP_UP: ReadonlySet<AdminPermission> = new Set<AdminPermission>([
+  "intelligence.manage",
+  "network.manage",
   "merchant.suspend",
   "merchant.reactivate",
   "shop.suspend",
@@ -224,6 +256,8 @@ export const STEP_UP: ReadonlySet<AdminPermission> = new Set<AdminPermission>([
   "billing.manage",
   "finance.approve",
   "finance.configure",
+  "marketplace.verify",
+  "marketplace.manage",
 ]);
 
 /** Admin sessions are shorter than merchant sessions (§54). */

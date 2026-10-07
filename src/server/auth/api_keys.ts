@@ -66,6 +66,7 @@ export async function contextFromApiKey(db: Executor, token: string, requestId: 
       maxTransactionMinor: row.shop.maxTransactionMinor,
       status: shopStatus,
       regionId: row.shop.regionId,
+      isSandbox: row.shop.isSandbox,
     },
   };
 

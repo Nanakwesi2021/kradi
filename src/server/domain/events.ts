@@ -27,11 +27,31 @@ export type DomainEventType =
   // Phase 17 financial events (docs/FINANCIAL_EVENT_ARCHITECTURE.md)
   | "ReconciliationExceptionCreated"
   | "SettlementRecorded"
-  | "SettlementCompleted";
+  | "SettlementCompleted"
+  // Phase 19 network events (docs/NETWORK_EVENT_ARCHITECTURE.md)
+  | "NetworkConnectionCreated"
+  | "NetworkConnectionRevoked"
+  // Phase 20 commerce events (docs/COMMERCE_EVENT_ARCHITECTURE.md)
+  | "ProductCreated"
+  | "ProductUpdated"
+  | "PriceChanged"
+  | "SaleCompleted"
+  | "SaleCancelled"
+  | "SaleReturned"
+  | "InventoryAdjusted"
+  | "StockTransferred"
+  | "OrderCreated"
+  | "OrderStatusChanged"
+  | "OrderCompleted"
+  | "PurchaseOrderCreated"
+  | "PurchaseOrderStatusChanged"
+  | "PurchaseReceived"
+  | "SupplierCreated"
+  | "LowStockDetected";
 
 export async function emit(
   db: Executor,
-  e: { shopId: string; type: DomainEventType; aggregateType: "customer_account" | "ledger_transaction" | "dispute" | "payment" | "settlement_batch" | "reconciliation_exception"; aggregateId: string; payload: Record<string, unknown> },
+  e: { shopId: string; type: DomainEventType; aggregateType: "customer_account" | "ledger_transaction" | "dispute" | "payment" | "settlement_batch" | "reconciliation_exception" | "product" | "sale" | "stock" | "stock_transfer" | "order" | "purchase_order" | "supplier"; aggregateId: string; payload: Record<string, unknown> },
 ): Promise<void> {
   // Envelope (Phase 16 §28): id, type, schema version, time, tenant (shop) and the
   // request that caused it (correlation id = request id; trace id kept for tracing).

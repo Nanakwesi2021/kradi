@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.20.0 — Phase 20: commerce OS (products, stock, POS sales, returns, cash, suppliers, orders, CRM, automation)
+
+Report: [docs/PHASE_20_COMMERCE_OS_READINESS_REPORT.md](docs/PHASE_20_COMMERCE_OS_READINESS_REPORT.md). Everything is behind `commerce_os` / `commerce_enterprise` (off) **and** the owner's own activation; a shop that activates nothing sees the app as before.
+
+### Added
+- Catalog: products (organization scope, SKU/barcode unique per organization, weighed units), insert-only versioned prices with one resolver (shop promo > shop > organization promo > organization), promotions, capped manual discounts.
+- Inventory: immutable typed movements as the source of truth; `stock_levels` maintained by trigger and protected against direct writes; counts with value-based review; transfers between locations; reconciliation that reports, never corrects.
+- Sales/POS: checkout through `postCredit` / `recordCashSale` in one transaction (cash, credit, mixed); server quote; drafts; returns through `reverseTransaction` (internal reason `sale_return`) with debt-first refund; receipts from authoritative records; POS screen with scanning and an offline fallback.
+- Offline: sync protocol 3 adds the `sale` operation (protocols 1–2 still accepted).
+- Cash drawer sessions with expected/counted/variance and manager review.
+- Suppliers, purchase orders with four-eyes approval above a threshold, idempotent receiving with discrepancies.
+- Orders with stock reservation; fulfilment creates the sale through checkout.
+- Merchant CRM: tags, notes (blacklist wording refused, audited, soft delete), behaviour segments, customer 360 by role.
+- Automation engine (closed catalogue; tasks only; dedupe, loop/depth guards, rate limits), low-stock alerts, reorder estimates (never orders).
+- Bounded, read-only, timeout-guarded reports; CSV imports (products, suppliers, opening stock) with preview, approval and resumable processing.
+- Admin `/admin/commerce` (`commerce.view`, counts only). Migration 0019 (additive).
+
+### Changed
+- Customer and merchant data exports (format /2) include commerce and CRM records.
+- Receipt page labels the `provider_refund` and `sale_return` correction reasons.
+
+## 0.19.0 — Phase 19: KREDI network (consented connections, opt-in directory, read-only partners)
+
+Report: [docs/PHASE_19_NETWORK_READINESS_REPORT.md](docs/PHASE_19_NETWORK_READINESS_REPORT.md). All network features are flag-off.
+
+### Added
+- Consent-based customer connections (QR / link; scan grants nothing), per-shop consent with revocation that stops that shop's messages.
+- Opt-in public shop profiles and a rate-limited directory (no "list all").
+- Partner lifecycle (application, review, sandbox, production), read-only scopes, 1 h installation-bound tokens, ids-only webhooks.
+- Customer and merchant self-exports; network access log; anomaly rules for invitation spam, connect probing, referral farming and partner scope denials.
+- Migration 0018 (additive).
+
+## 0.18.0 — Phase 18: financial intelligence, predictive operations and decision support
+
+Report: [docs/PHASE_18_INTELLIGENCE_READINESS_REPORT.md](docs/PHASE_18_INTELLIGENCE_READINESS_REPORT.md). Decision: **GO** for the intelligence layer (decision support, no financial authority); **NO-GO** for promoting predictive models to merchants or enabling the model provider until real pilot outcomes exist.
+
+### Added
+- Model registry: lifecycle, model cards, deployment (active + shadow), audited rollback (`intelligence.manage`, step-up).
+- Versioned feature layer with a data-quality gate.
+- Merchant health engine (admin-only, operational).
+- Repayment pattern and payment-delay estimators, in shadow, with recorded outcomes.
+- Evaluation (backtest, stored outcomes), PSI drift and fairness reports; feedback.
+- Reconciliation work queue: priority, explanations, groups, candidate matches (read-only).
+- Admin screens for health, models and model health, and the Finance work queue.
+- Migration 0017 (additive).
+
+### Changed
+- Assistant: customer names are removed before any provider call; prompt version recorded per call; "how much money do I have" is clarified instead of refused; parser `intent-rules/2` (negation, French accents, phrasing) after a golden-set run found three defects.
+- `payment-delay/2` retired after shadow evaluation found a right-censoring bias; `payment-delay/3` uses a Kaplan–Meier prior.
+
 ## 0.17.0 — Phase 17: financial infrastructure, reconciliation, settlement and treasury controls
 
 Report: [docs/PHASE_17_FINANCIAL_READINESS_REPORT.md](docs/PHASE_17_FINANCIAL_READINESS_REPORT.md). Decision: **GO** for record integrity; **NO-GO** for real-money settlement and platform billing (no provider, no legal review). Nothing regulated is activated.

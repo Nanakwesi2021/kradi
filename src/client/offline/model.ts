@@ -31,6 +31,7 @@ export interface OpResult {
   transactionId?: string;
   reference?: string;
   cashSaleId?: string;
+  saleId?: string;
   balanceAfterMinor?: number;
 }
 
@@ -76,6 +77,7 @@ export const PRIORITY: Record<OpKind, number> = {
   payment: 2,
   cashSale: 2,
   reversal: 2,
+  sale: 2,
 };
 
 export const MAX_SERVER_ATTEMPTS = 5;
@@ -138,6 +140,10 @@ export function pendingEffect(o: SyncOp): number {
   const amount = typeof o.body.amountMinor === "number" ? o.body.amountMinor : 0;
   if (o.kind === "credit") return amount;
   if (o.kind === "payment") return -amount;
+  if (o.kind === "sale") {
+    const credit = (o.body.tender as { creditMinor?: unknown } | undefined)?.creditMinor;
+    return typeof credit === "number" ? credit : 0;
+  }
   return 0;
 }
 

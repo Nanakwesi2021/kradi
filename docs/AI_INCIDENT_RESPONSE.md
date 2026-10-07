@@ -18,3 +18,20 @@ Turn the capability off: Admin → Settings → feature flags (`merchant_assista
 | Privacy leakage | Review of what was sent (only minimised question) | `ai_model_provider` off | `minimiseForProvider` tests | Extend minimisation; notify per legal process |
 | Wrong anomaly / alert noise | False-positive rate in Rule feedback | `anomaly_detection` off if needed | Review notes | Threshold change by code review |
 | Reminder misfire | Customer complaint, `intelligence.automated_reminder_queued` audit | `automated_reminders` off | Policy facts stored in the audit entry | Fix policy; add test |
+
+## Phase 18 additions
+
+The first move is a flag off, as above. **For predictions, roll back the deployment:** Admin → Intelligence → Models → *Roll back*, or deploy no version. Rollback restores the previous active and shadow versions and is audited.
+
+| Incident | Detect | Contain | Investigate | Fix |
+|---|---|---|---|---|
+| Incorrect financial answer | Merchant report; the answer's source records differ | `merchant_assistant` off for the shop | `ai_usage_events`: intent, tool, prompt version | A wrong number is a query bug: add a golden case + test |
+| Misread question (e.g. negation) | Feedback `incorrect`; golden set | — | Parser rule | New `intent-rules/N`; golden set re-run (the Darija "who hasn't paid" bug, golden/1, was this) |
+| Cross-tenant retrieval | Audit / authz denials; merchant report | Assistant off platform-wide (P1) | Tool scoping (`ctx.shop.id`); `tests/phase18` tenant probes | Fix scope; add the probe to the golden safety set |
+| Unauthorized tool use | Tool executed that the role lacks | `ai_allowed_tools` without it | `toolsExecuted` vs role permission | Fix the tool's permission |
+| Model drift | `intelligence.drift` (PSI ≥ 0.25) | Roll back if ACTIVE | Data quality first, then cohort or season | Re-evaluate; new version |
+| Biased output | Fairness report flag that is confirmed after the per-shop review | Roll back / deploy none | MODEL_EVALUATION §5 method | Change features or thresholds in a new version |
+| Prediction treated as truth | Any code or screen showing a prediction as a fact | Deploy none | Code review | Fix wording: "estimate", with date and n |
+| Data leakage to the provider | Review of the outgoing text (names, digits) | `ai_model_provider` off | `minimiseForProvider`, `stripCustomerNames` tests | Extend minimisation; legal notification process |
+| Toxic or inappropriate response | — | — | No model-written text is ever shown (answers are translations + DB values) | n/a by design |
+

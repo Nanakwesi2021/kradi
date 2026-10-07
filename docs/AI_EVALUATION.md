@@ -1,5 +1,7 @@
 # AI evaluation (Phase 12 §57–§58)
 
+> **Phase 18:** the current evaluation (golden set per language, backtests, shadow outcomes, drift, fairness) is in [MODEL_EVALUATION.md](MODEL_EVALUATION.md); the inventory is in [MODEL_REGISTRY.md](MODEL_REGISTRY.md). This page keeps the Phase 12 record.
+
 ## What is deployed
 
 | Component | Type | Version | Evaluation |

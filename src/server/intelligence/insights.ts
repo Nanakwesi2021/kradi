@@ -10,6 +10,9 @@ import { AppError } from "../errors";
 import { isEnabled } from "../admin/flags";
 import { getSetting } from "../admin/settings";
 import { evaluateReminder, reminderRecommendations } from "./reminders";
+import { deployment } from "./registry";
+import { customerFeatures, shopHistories } from "./features";
+import { repaymentPattern } from "./repayment";
 
 /**
  * Merchant insights and daily summary (Phase 12 §5–§7, §17–§18, §53).
@@ -33,7 +36,9 @@ export type InsightKind =
   | "unusual_activity"
   | "overdue_customers"
   | "reminder_candidates"
-  | "activity_down";
+  | "activity_down"
+  /** Phase 18: customers later than their OWN usual repayment rhythm (repayment-pattern, only when ACTIVE). */
+  | "behind_usual_pattern";
 
 export interface Insight {
   kind: InsightKind;
@@ -162,6 +167,16 @@ export async function merchantInsights(db: Executor, ctx: MerchantContext, now =
   if (can(ctx.role, "reminder.send") && (await isEnabled(db, "smart_reminders", ctx.shop.id))) {
     const recs = await reminderRecommendations(db, ctx.shop.id, { limit: 3, now });
     if (recs.length) out.push({ kind: "reminder_candidates", priority: 4, vars: { n: recs.length }, href: "/m/carnet?filter=owing" });
+  }
+
+  // Shown only once the model is promoted from shadow (registry). Facts: count only; the list is in the carnet.
+  if (can(ctx.role, "customer.read") && (await deployment(db, "repayment-pattern")).active === "repayment-pattern/1") {
+    const { histories, quality } = await shopHistories(db, ctx.shop.id, { now });
+    if (quality.status !== "unusable") {
+      let behind = 0;
+      for (const h of histories.values()) if (repaymentPattern(customerFeatures(h, now)).status === "behind_pattern") behind++;
+      if (behind > 0) out.push({ kind: "behind_usual_pattern", priority: 3, vars: { n: behind }, href: "/m/carnet?filter=owing" });
+    }
   }
 
   const trend = await activityTrend(db, ctx.shop.id, now);

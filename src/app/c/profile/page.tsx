@@ -38,6 +38,11 @@ export default async function CustomerProfile() {
           </div>
         ) : null}
         <div className="list">
+          <a className="row" href="/c/network">
+            <span className="grow t2" style={{ color: "var(--ink)" }}>{t("cnet.title")}</span>
+          </a>
+        </div>
+        <div className="list">
           <LogoutButton />
         </div>
       </div>

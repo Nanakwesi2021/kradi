@@ -294,6 +294,7 @@ describe("AI isolation from money, permissions and entitlements (§1, §64, §68
   it("the only tables intelligence writes are its own review/usage/policy records and the existing notification outbox + audit", () => {
     const writes = new Set<string>();
     for (const { s } of src) for (const m of s.matchAll(/\.(?:insert|update|delete)\(\s*(\w+)/g)) writes.add(m[1]!);
-    expect([...writes].sort()).toEqual(["aiUsageEvents", "intelligenceAnomalies", "reminderPolicies"].sort());
+    // Phase 18 adds the intelligence layer's own records (predictions, model deployment state + history, feedback). Still no financial table.
+    expect([...writes].sort()).toEqual(["aiUsageEvents", "intelligenceAnomalies", "reminderPolicies", "intelligencePredictions", "modelDeployments", "modelDeploymentEvents", "intelligenceFeedback"].sort());
   });
 });

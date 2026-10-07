@@ -13,6 +13,7 @@ import { AppError } from "../errors";
 import { log } from "../log";
 import type { MerchantContext } from "../auth/context";
 import { postCredit, recordCashSale, recordPayment, reverseTransaction, type LedgerResult } from "./ledger";
+import { checkout } from "../commerce/sales";
 import { createCustomer, findByOperationId } from "./customers";
 import { track } from "./analytics";
 
@@ -25,6 +26,8 @@ export interface SyncRef {
   transactionId?: string;
   reference?: string;
   cashSaleId?: string;
+  /** Phase 20: the POS sale an offline `sale` operation produced. */
+  saleId?: string;
   /** Authoritative balance right after this posting (display only, from the ledger). */
   balanceAfterMinor?: number;
 }
@@ -67,7 +70,7 @@ function ledgerRef(r: LedgerResult): SyncRef {
   return { accountId: r.account.id, transactionId: r.transaction.id, reference: r.transaction.reference, balanceAfterMinor: r.transaction.balanceAfterMinor };
 }
 
-async function resolveAccount(db: Db, ctx: MerchantContext, op: Extract<Operation, { kind: "credit" | "payment" }>): Promise<string> {
+async function resolveAccount(db: Db, ctx: MerchantContext, op: Extract<Operation, { kind: "credit" | "payment" | "sale" }>): Promise<string> {
   if (op.accountId) return op.accountId;
   const created = await findByOperationId(db, ctx, op.accountRef!);
   // The customer this operation depends on has not been created (yet): the
@@ -103,6 +106,14 @@ async function apply(db: Db, ctx: MerchantContext, op: Operation): Promise<{ rep
       const r = await reverseTransaction(db, ctx, op.transactionId, op.body, "offline_sync");
       return { replayed: r.replayed, ref: ledgerRef(r), result: r };
     }
+    case "sale": {
+      // An offline sale goes through the same checkout as online (financial services, stock, idempotency).
+      // The over-limit override is never applied from a queue (as for credit); a refusal returns to the merchant.
+      const accountId = op.accountId || op.accountRef ? await resolveAccount(db, ctx, op) : undefined;
+      const r = await checkout(db, ctx, { ...op.body, accountId, tender: { ...op.body.tender } }, "offline_sync");
+      const credit = r.tenders.find((t) => t.method === "credit");
+      return { replayed: r.replayed, ref: { saleId: r.id, accountId, transactionId: credit?.ledgerTransactionId ?? undefined, balanceAfterMinor: ("balanceAfterMinor" in r && typeof r.balanceAfterMinor === "number" ? r.balanceAfterMinor : undefined) }, result: { id: r.id, receiptNumber: r.receiptNumber, totalMinor: r.totalMinor, status: r.status } };
+    }
   }
 }
 
@@ -127,7 +138,7 @@ async function recordOperation(
       payloadHash: hash,
       status: outcome.status,
       errorCode: outcome.errorCode ?? null,
-      result: outcome.ref ? { accountId: outcome.ref.accountId, transactionId: outcome.ref.transactionId, reference: outcome.ref.reference, cashSaleId: outcome.ref.cashSaleId } : null,
+      result: outcome.ref ? { accountId: outcome.ref.accountId, transactionId: outcome.ref.transactionId, reference: outcome.ref.reference, cashSaleId: outcome.ref.cashSaleId, saleId: outcome.ref.saleId } : null,
       protocolVersion: req.protocol ?? 1,
       clientRecordedAt: clientTime,
       // Kept only while refused, so an operator can retry it (Phase 7 §32); dropped once applied.

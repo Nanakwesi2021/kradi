@@ -32,7 +32,30 @@ export type Permission =
   | "payment.refund"
   | "staff.manage"
   | "shop.settings"
-  | "integrations.manage";
+  | "integrations.manage"
+  // Phase 20 commerce (docs/COMMERCE_DOMAIN_ARCHITECTURE.md §permissions)
+  | "catalog.read"
+  | "catalog.manage"
+  | "inventory.read"
+  | "inventory.count"
+  | "inventory.adjust"
+  | "inventory.transfer"
+  | "sale.return"
+  | "sale.discount"
+  | "cash.operate"
+  | "cash.review"
+  | "purchase.create"
+  | "purchase.approve"
+  | "purchase.receive"
+  | "order.manage"
+  | "crm.notes"
+  | "automation.manage"
+  // Phase 21 marketplace
+  | "marketplace.browse"
+  | "marketplace.quote"
+  | "marketplace.order"
+  | "marketplace.review"
+  | "marketplace.manage";
 
 const STAFF: Permission[] = [
   "sale.create",
@@ -42,9 +65,48 @@ const STAFF: Permission[] = [
   "customer.read",
   "reminder.send",
   "qr.scan",
+  // Phase 20: a cashier sells, counts, receives deliveries and keeps notes; nothing that changes value without a sale.
+  "catalog.read",
+  "inventory.read",
+  "inventory.count",
+  "cash.operate",
+  "purchase.receive",
+  "order.manage",
+  "crm.notes",
+  // Phase 21: browsing catalog & providers
+  "marketplace.browse",
 ];
-const MANAGER: Permission[] = [...STAFF, "customer.update", "credit.overLimit", "limit.change", "tx.reverse", "totals.read", "reports.read"];
-const OWNER: Permission[] = [...MANAGER, "payment.refund", "staff.manage", "shop.settings", "integrations.manage"];
+const MANAGER: Permission[] = [
+  ...STAFF,
+  "customer.update",
+  "credit.overLimit",
+  "limit.change",
+  "tx.reverse",
+  "totals.read",
+  "reports.read",
+  "catalog.manage",
+  "inventory.adjust",
+  "inventory.transfer",
+  "sale.return",
+  "sale.discount",
+  "cash.review",
+  "purchase.create",
+  // Phase 21: request quotes, place orders, leave reviews
+  "marketplace.quote",
+  "marketplace.order",
+  "marketplace.review",
+];
+const OWNER: Permission[] = [
+  ...MANAGER,
+  "payment.refund",
+  "staff.manage",
+  "shop.settings",
+  "integrations.manage",
+  "purchase.approve",
+  "automation.manage",
+  // Phase 21: manage provider settings, commissions, integrations
+  "marketplace.manage",
+];
 
 const MATRIX: Record<StaffRole, ReadonlySet<Permission>> = {
   staff: new Set(STAFF),

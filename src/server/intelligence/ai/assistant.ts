@@ -12,6 +12,7 @@ import { TOOL_STAGE, type AiToolName } from "./catalog";
 import { cleanQuestion, looksLikeInjection, minimiseForProvider } from "./guard";
 import { CLASSIFIER_SYSTEM, classifierPrompt, parseIntent, parseModelIntent, type Intent } from "./intent";
 import { estimateCostMicros, getModelAdapter } from "./provider";
+import { CLASSIFIER_PROMPT_VERSION } from "./prompts";
 import { runTool, type ToolResult } from "./tools";
 
 /**
@@ -36,6 +37,8 @@ export interface AssistantReply extends Partial<ToolResult> {
   intent: Intent["kind"];
   engine: "rules" | "model";
   tool: AiToolName | null;
+  /** Clarification choices: each is a translated follow-up question the parser understands. */
+  options?: { key: string }[];
 }
 
 const INTENT_TOOL: Record<Intent["kind"], ((i: Intent) => AiToolName) | null> = {
@@ -46,6 +49,7 @@ const INTENT_TOOL: Record<Intent["kind"], ((i: Intent) => AiToolName) | null> = 
   daily_summary: () => "read_daily_summary",
   howto: () => "explain_feature",
   record_payment: () => "propose_payment",
+  money_ambiguous: null,
   unknown: null,
 };
 
@@ -69,7 +73,7 @@ export async function platformSpendToday(db: Executor, now = new Date()) {
 async function record(
   db: Executor,
   ctx: MerchantContext,
-  e: { intent: string | null; provider: string; model: string; status: string; policy: string; requested: string[]; executed: string[]; inTok?: number; outTok?: number; ms: number; cost?: number },
+  e: { intent: string | null; provider: string; model: string; status: string; policy: string; requested: string[]; executed: string[]; inTok?: number; outTok?: number; ms: number; cost?: number; promptVersion?: string | null },
 ) {
   const minimal = (await getSetting(db, "ai_logging_level")) === "minimal";
   await db.insert(aiUsageEvents).values({
@@ -87,7 +91,26 @@ async function record(
     outputTokens: e.outTok ?? 0,
     latencyMs: e.ms,
     costMicros: e.cost ?? 0,
+    promptVersion: e.promptVersion ?? null,
   });
+}
+
+/**
+ * Phase 18 §27: before a question may leave KREDI, any word that is part of a
+ * customer name in this shop is replaced by [name]. Intent classification
+ * never needs a name. One query on the shop's own accounts.
+ */
+export async function stripCustomerNames(db: Executor, shopId: string, text: string): Promise<string> {
+  const tokens = [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3))].slice(0, 40);
+  if (!tokens.length) return text;
+  const rows = (
+    (await db.execute(sql`
+      select distinct w from customer_accounts a, unnest(regexp_split_to_array(lower(a.display_name), '[[:space:][:punct:]]+')) w
+      where a.shop_id = ${shopId} and w in (${sql.join(tokens.map((t) => sql`${t}`), sql`, `)})`)) as unknown as { rows: { w: string }[] }
+  ).rows.map((r) => r.w);
+  if (!rows.length) return text;
+  const names = new Set(rows);
+  return text.replace(/[\p{L}\p{N}]+/gu, (w) => (names.has(w.toLowerCase()) ? "[name]" : w));
 }
 
 export async function askAssistant(db: Db, ctx: MerchantContext, rawQuestion: string, opts: { now?: Date } = {}): Promise<AssistantReply> {
@@ -112,6 +135,7 @@ export async function askAssistant(db: Db, ctx: MerchantContext, rawQuestion: st
   let outTok = 0;
   let cost = 0;
   let modelStatus: string | null = null;
+  let promptVersion: string | null = null;
 
   // 2. Optional classifier fallback, only for read intents, within budget.
   if (intent.kind === "unknown" && (await isEnabled(db, "ai_model_provider"))) {
@@ -124,7 +148,9 @@ export async function askAssistant(db: Db, ctx: MerchantContext, rawQuestion: st
       provider = adapter.provider;
       modelName = adapter.model;
       try {
-        const res = await adapter.complete({ system: CLASSIFIER_SYSTEM, user: classifierPrompt(minimiseForProvider(q)), maxTokens: 60, timeoutMs: MODEL_TIMEOUT_MS });
+        promptVersion = CLASSIFIER_PROMPT_VERSION;
+        const outgoing = await stripCustomerNames(db, ctx.shop.id, minimiseForProvider(q));
+        const res = await adapter.complete({ system: CLASSIFIER_SYSTEM, user: classifierPrompt(outgoing), maxTokens: 60, timeoutMs: MODEL_TIMEOUT_MS });
         inTok = res.inputTokens;
         outTok = res.outputTokens;
         cost = estimateCostMicros(adapter.model, inTok, outTok);
@@ -141,18 +167,23 @@ export async function askAssistant(db: Db, ctx: MerchantContext, rawQuestion: st
     }
   }
 
+  if (intent.kind === "money_ambiguous") {
+    await record(db, ctx, { intent: "money_ambiguous", provider, model: modelName, status: modelStatus ?? "ok", policy: "clarify", requested: [], executed: [], inTok, outTok, ms: Date.now() - started, cost, promptVersion });
+    return { status: "clarify", intent: "money_ambiguous", engine, tool: null, answer: { key: "assistant.a.money_ambiguous", vars: {} }, options: [{ key: "assistant.opt.outstanding" }, { key: "assistant.opt.collected_month" }], sources: [] };
+  }
+
   const pick = INTENT_TOOL[intent.kind];
   const tool = pick ? pick(intent) : null;
   const flags = looksLikeInjection(q) ? "+injection_hint" : "";
   if (!tool) {
-    await record(db, ctx, { intent: "unknown", provider, model: modelName, status: modelStatus ?? "ok", policy: `not_understood${flags}`, requested: [], executed: [], inTok, outTok, ms: Date.now() - started, cost });
+    await record(db, ctx, { intent: "unknown", provider, model: modelName, status: modelStatus ?? "ok", policy: `not_understood${flags}`, requested: [], executed: [], inTok, outTok, ms: Date.now() - started, cost, promptVersion });
     return { status: "not_understood", intent: "unknown", engine, tool: null, answer: { key: "assistant.a.not_understood", vars: {} }, sources: [] };
   }
 
   // 3. Tool allow-list (admin setting), then the tool's own permission.
   const allowed = (await getSetting(db, "ai_allowed_tools")).split(",").map((t) => t.trim());
   if (!allowed.includes(tool)) {
-    await record(db, ctx, { intent: intent.kind, provider, model: modelName, status: "refused", policy: `tool_disabled${flags}`, requested: [tool], executed: [], inTok, outTok, ms: Date.now() - started, cost });
+    await record(db, ctx, { intent: intent.kind, provider, model: modelName, status: "refused", policy: `tool_disabled${flags}`, requested: [tool], executed: [], inTok, outTok, ms: Date.now() - started, cost, promptVersion });
     return { status: "denied", intent: intent.kind, engine, tool, answer: { key: "assistant.a.tool_disabled", vars: {} }, sources: [] };
   }
   const args = intent.kind === "collected" || intent.kind === "credit_given" ? { period: intent.period } : intent.kind === "howto" ? { topic: intent.topic } : intent.kind === "record_payment" ? { amountMinor: intent.amountMinor, customer: intent.customer } : {};
@@ -161,7 +192,7 @@ export async function askAssistant(db: Db, ctx: MerchantContext, rawQuestion: st
     result = await runTool(db, ctx, tool, args);
   } catch (e) {
     if (e instanceof AppError && e.code === "FORBIDDEN") {
-      await record(db, ctx, { intent: intent.kind, provider, model: modelName, status: "refused", policy: `permission_denied${flags}`, requested: [tool], executed: [], inTok, outTok, ms: Date.now() - started, cost });
+      await record(db, ctx, { intent: intent.kind, provider, model: modelName, status: "refused", policy: `permission_denied${flags}`, requested: [tool], executed: [], inTok, outTok, ms: Date.now() - started, cost, promptVersion });
       return { status: "denied", intent: intent.kind, engine, tool, answer: { key: (e.details?.reason as string) === "shop_suspended" ? "assistant.a.shop_suspended" : "assistant.a.denied", vars: {} }, sources: [] };
     }
     throw e;
@@ -169,7 +200,7 @@ export async function askAssistant(db: Db, ctx: MerchantContext, rawQuestion: st
 
   const stage = TOOL_STAGE[tool];
   const status: AssistantStatus = result.proposal ? "needs_confirmation" : result.candidates ? "clarify" : "answered";
-  await record(db, ctx, { intent: intent.kind, provider, model: modelName, status: modelStatus ?? "ok", policy: `${stage}${flags}`, requested: [tool], executed: [tool], inTok, outTok, ms: Date.now() - started, cost });
+  await record(db, ctx, { intent: intent.kind, provider, model: modelName, status: modelStatus ?? "ok", policy: `${stage}${flags}`, requested: [tool], executed: [tool], inTok, outTok, ms: Date.now() - started, cost, promptVersion });
   if (result.proposal) {
     // RECOMMEND stage: the proposal is audited; EXECUTE is the payment endpoint after the merchant confirms.
     await writeAudit(db, {

@@ -1,4 +1,5 @@
 import "server-only";
+import { contactRevoked } from "../network/consent";
 import { enqueueWebhooksForEvent } from "../webhooks/engine";
 import { CircuitOpenError, withBreaker } from "../resilience/breaker";
 import { withTimeout } from "../resilience/timeout";
@@ -375,6 +376,13 @@ export async function deliverQueuedNotifications(
     const [person] = await db.select({ smsOptOut: customers.smsOptOut, email: customers.email }).from(customers).where(eq(customers.phone, n.recipientPhone)).limit(1);
     if (person?.smsOptOut) {
       await setStatus("skipped", { lastError: "opted_out" });
+      out.skipped++;
+      continue;
+    }
+    // Phase 19: the customer withdrew contact sharing from THIS shop (network consent), or the shop is a partner sandbox.
+    const [shopRow] = n.shopId ? await db.select({ isSandbox: shops.isSandbox }).from(shops).where(eq(shops.id, n.shopId)).limit(1) : [];
+    if (n.shopId && (shopRow?.isSandbox || (await contactRevoked(db, n.recipientPhone, n.shopId)))) {
+      await setStatus("skipped", { lastError: shopRow?.isSandbox ? "sandbox_shop" : "consent_revoked" });
       out.skipped++;
       continue;
     }

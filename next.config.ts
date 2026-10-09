@@ -16,6 +16,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  output: process.env.BUILD_STANDALONE === "true" ? "standalone" : undefined,
   // Pin the workspace root (a stray lockfile in the home directory confuses detection).
   turbopack: { root: process.cwd() },
   reactStrictMode: true,

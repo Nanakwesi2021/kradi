@@ -1,5 +1,6 @@
 import "server-only";
 import { SandboxProvider } from "./sandbox";
+import { PayzoneProvider } from "./payzone";
 import { resetBreakers, withBreaker } from "@/server/resilience/breaker";
 import { withTimeout } from "@/server/resilience/timeout";
 
@@ -142,11 +143,15 @@ export function resilient(p: PaymentProviderAdapter): PaymentProviderAdapter {
 export function getPaymentProvider(): PaymentProviderAdapter | null {
   if (override !== undefined) return override ? resilient(override) : null;
   const kind = process.env.PAYMENT_PROVIDER ?? "none";
+  if (kind === "payzone") return resilient(new PayzoneProvider());
   if (kind === "sandbox" && process.env.NODE_ENV !== "production") return resilient(new SandboxProvider());
   return null;
 }
 
 export function providerByName(name: string): PaymentProviderAdapter | null {
   const p = getPaymentProvider();
-  return p && p.name === name ? p : null;
+  if (p && p.name === name) return p;
+  if (name === "payzone") return resilient(new PayzoneProvider());
+  if (name === "sandbox" && process.env.NODE_ENV !== "production") return resilient(new SandboxProvider());
+  return null;
 }

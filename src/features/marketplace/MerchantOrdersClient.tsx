@@ -2,7 +2,17 @@
 
 import { useState } from "react";
 import { Money } from "@/components/ui/Money";
+import { useI18n } from "@/i18n/client";
 import type { MarketplaceOrderStatus } from "@/server/db/schema";
+
+export type MarketplaceDisputeReason =
+  | "damaged_goods"
+  | "missing_items"
+  | "wrong_items"
+  | "late_delivery"
+  | "service_unperformed"
+  | "billing_discrepancy"
+  | "other";
 
 interface OrderItem {
   id: string;
@@ -24,12 +34,13 @@ export function MerchantOrdersClient({
 }: {
   initialOrders: OrderItem[];
 }) {
+  const { t, locale } = useI18n();
   const [orders, setOrders] = useState(initialOrders);
   const [reviewOrder, setReviewOrder] = useState<OrderItem | null>(null);
   const [disputeOrder, setDisputeOrder] = useState<OrderItem | null>(null);
   const [rating, setRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
-  const [disputeReason, setDisputeReason] = useState<any>("damaged_goods");
+  const [disputeReason, setDisputeReason] = useState<MarketplaceDisputeReason>("damaged_goods");
   const [disputeClaimMinor, setDisputeClaimMinor] = useState(0);
   const [disputeBody, setDisputeBody] = useState("");
   const [loading, setLoading] = useState(false);
@@ -47,24 +58,24 @@ export function MerchantOrdersClient({
         body: JSON.stringify({
           orderId: reviewOrder.id,
           rating,
-          title: `${rating} étoiles pour ${reviewOrder.providerName}`,
+          title: `${rating} ★ ${reviewOrder.providerName}`,
           body: reviewComment.trim() || null,
         }),
       });
 
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors du dépôt de l'avis");
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
       setOrders((prev) =>
         prev.map((o) => (o.id === reviewOrder.id ? { ...o, hasReview: true } : o))
       );
-      setStatusMessage("Merci pour votre avis vérifié !");
+      setStatusMessage(t("marketplace.submitReview"));
       setReviewOrder(null);
       setReviewComment("");
-    } catch (e: any) {
-      alert(e.message);
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -89,18 +100,18 @@ export function MerchantOrdersClient({
 
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors de l'ouverture du litige");
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
       const d = await res.json();
       setOrders((prev) =>
         prev.map((o) => (o.id === disputeOrder.id ? { ...o, status: "disputed" } : o))
       );
-      setStatusMessage(`Litige ouvert (Réf: ${d.reference}). L'équipe support KREDI prend en charge votre dossier.`);
+      setStatusMessage(`${t("marketplace.reportDispute")}: ${d.reference}`);
       setDisputeOrder(null);
       setDisputeBody("");
-    } catch (e: any) {
-      alert(e.message);
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -123,20 +134,20 @@ export function MerchantOrdersClient({
                   {o.status}
                 </span>
                 <h3 className="h3" style={{ margin: "4px 0 0" }}>{o.orderNumber}</h3>
-                <div className="cap">Fournisseur: {o.providerName}</div>
+                <div className="cap">{t("marketplace.providerHeader")}: {o.providerName}</div>
               </div>
 
               <div style={{ textAlign: "right" }}>
                 <div className="h3" style={{ color: "var(--accent)" }}>
-                  <Money minor={o.totalMinor} />
+                  <Money minor={o.totalMinor} locale={locale} />
                 </div>
-                <div className="cap">Paiement: {o.paymentStatus}</div>
+                <div className="cap">{o.paymentStatus}</div>
               </div>
             </div>
 
             {o.deliveryNotes ? (
               <div className="cap" style={{ color: "var(--muted)" }}>
-                Notes: {o.deliveryNotes}
+                {o.deliveryNotes}
               </div>
             ) : null}
 
@@ -149,7 +160,7 @@ export function MerchantOrdersClient({
                     setRating(5);
                   }}
                 >
-                  ★ Laisser un avis
+                  {t("marketplace.leaveReview")}
                 </button>
               ) : null}
 
@@ -162,7 +173,7 @@ export function MerchantOrdersClient({
                     setDisputeClaimMinor(o.totalMinor);
                   }}
                 >
-                  Signaler un litige
+                  {t("marketplace.reportDispute")}
                 </button>
               ) : null}
             </div>
@@ -171,20 +182,20 @@ export function MerchantOrdersClient({
 
         {orders.length === 0 ? (
           <div className="card pad" style={{ textAlign: "center", padding: "32px 16px" }}>
-            <div className="cap">Aucune commande marketplace passée pour le moment.</div>
+            <div className="cap">{t("marketplace.noOrdersYet")}</div>
           </div>
         ) : null}
       </div>
 
-      {/* Modal Avis */}
+      {/* Modal Review */}
       {reviewOrder ? (
         <div className="modal-backdrop" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
           <div className="card pad" style={{ width: 400, maxWidth: "90%", backgroundColor: "var(--bg-card, #fff)" }}>
-            <h3 className="h3">Évaluer {reviewOrder.providerName}</h3>
-            <p className="cap">Commande: {reviewOrder.orderNumber}</p>
+            <h3 className="h3">{reviewOrder.providerName}</h3>
+            <p className="cap">{reviewOrder.orderNumber}</p>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Note</label>
+              <label className="lbl">{t("marketplace.rating")}</label>
               <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
@@ -201,11 +212,11 @@ export function MerchantOrdersClient({
             </div>
 
             <div style={{ marginTop: 12 }}>
-              <label className="lbl">Votre commentaire</label>
+              <label className="lbl">{t("marketplace.yourComment")}</label>
               <textarea
                 className="inp"
                 rows={3}
-                placeholder="Qualité de la marchandise, respect des délais de livraison..."
+                placeholder={t("marketplace.commentPlaceholder")}
                 value={reviewComment}
                 onChange={(e) => setReviewComment(e.target.value)}
                 style={{ width: "100%" }}
@@ -214,47 +225,47 @@ export function MerchantOrdersClient({
 
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 18 }}>
               <button className="btn b-ghost" onClick={() => setReviewOrder(null)}>
-                Annuler
+                {t("common.cancel")}
               </button>
               <button className="btn b-pri" disabled={loading} onClick={handleReviewSubmit}>
-                {loading ? "Envoi..." : "Publier l'avis"}
+                {loading ? t("marketplace.submitting") : t("marketplace.submitReview")}
               </button>
             </div>
           </div>
         </div>
       ) : null}
 
-      {/* Modal Litige */}
+      {/* Modal Dispute */}
       {disputeOrder ? (
         <div className="modal-backdrop" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
           <div className="card pad" style={{ width: 420, maxWidth: "90%", backgroundColor: "var(--bg-card, #fff)" }}>
-            <h3 className="h3">Signaler un litige</h3>
-            <p className="cap">Commande {disputeOrder.orderNumber} · Fournisseur {disputeOrder.providerName}</p>
+            <h3 className="h3">{t("marketplace.reportDispute")}</h3>
+            <p className="cap">{disputeOrder.orderNumber} · {disputeOrder.providerName}</p>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Motif du litige</label>
+              <label className="lbl">{t("marketplace.disputeReason")}</label>
               <select
                 className="inp"
                 value={disputeReason}
-                onChange={(e) => setDisputeReason(e.target.value)}
+                onChange={(e) => setDisputeReason(e.target.value as MarketplaceDisputeReason)}
                 style={{ width: "100%" }}
               >
-                <option value="damaged_goods">Marchandise endommagée / détrempée</option>
-                <option value="missing_items">Articles manquants dans le colis</option>
-                <option value="wrong_items">Mauvais produit livré</option>
-                <option value="late_delivery">Retard de livraison excessif</option>
-                <option value="service_unperformed">Prestation non réalisée</option>
-                <option value="billing_discrepancy">Erreur de facturation ou prix</option>
-                <option value="other">Autre réclamation</option>
+                <option value="damaged_goods">{t("marketplace.disputeReasonDamaged")}</option>
+                <option value="missing_items">{t("marketplace.disputeReasonMissing")}</option>
+                <option value="wrong_items">{t("marketplace.disputeReasonWrong")}</option>
+                <option value="late_delivery">{t("marketplace.disputeReasonDelay")}</option>
+                <option value="service_unperformed">{t("marketplace.disputeReasonUnperformed")}</option>
+                <option value="billing_discrepancy">{t("marketplace.disputeReasonBilling")}</option>
+                <option value="other">{t("marketplace.disputeReasonOther")}</option>
               </select>
             </div>
 
             <div style={{ marginTop: 12 }}>
-              <label className="lbl">Description du problème</label>
+              <label className="lbl">{t("marketplace.disputeDescription")}</label>
               <textarea
                 className="inp"
                 rows={3}
-                placeholder="Expliquez précisément l'anomalie constatée à la réception..."
+                placeholder={t("marketplace.disputeDescriptionPlaceholder")}
                 value={disputeBody}
                 onChange={(e) => setDisputeBody(e.target.value)}
                 style={{ width: "100%" }}
@@ -263,10 +274,10 @@ export function MerchantOrdersClient({
 
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 18 }}>
               <button className="btn b-ghost" onClick={() => setDisputeOrder(null)}>
-                Annuler
+                {t("common.cancel")}
               </button>
               <button className="btn b-pri" disabled={loading || !disputeBody.trim()} onClick={handleDisputeSubmit}>
-                {loading ? "Enregistrement..." : "Transmettre au support"}
+                {loading ? t("marketplace.submitting") : t("marketplace.submitDispute")}
               </button>
             </div>
           </div>

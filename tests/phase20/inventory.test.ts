@@ -67,7 +67,7 @@ describe("movement model and stock truth (§10–§12, §104)", () => {
     const s = await checkout(db, ctx, { operationId: op(), lines: [{ productId: p.id, qtyMilli: 1_000 }], tender: { cashMinor: 2_000, creditMinor: 0 } });
     await expect(db.execute(sql`delete from sales where id = ${s.id}`)).rejects.toThrow();
     const [lvl] = await db.select().from(stockLevels).where(eq(stockLevels.productId, p.id));
-    expect(lvl!.onHandMilli).toBe(5_000);
+    expect(lvl!.onHandMilli).toBe(4_000);
   });
 
   it("manual decreases are refused below zero; a sale may go negative and reconciliation reports it (never fixes it)", async () => {

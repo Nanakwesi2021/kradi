@@ -4,7 +4,7 @@
 -- commissions, reviews, disputes.
 -- Critical boundary: Marketplace NEVER touches Domain A (ledger_transactions).
 
-CREATE TABLE IF NOT EXISTS marketplace_categories (
+CREATE TABLE "marketplace_categories" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   code text NOT NULL UNIQUE,
   name text NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS marketplace_categories (
 );
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_providers (
+CREATE TABLE "marketplace_providers" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   merchant_id uuid NOT NULL REFERENCES merchants(id),
   name text NOT NULL,
@@ -47,12 +47,12 @@ CREATE TABLE IF NOT EXISTS marketplace_providers (
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_providers_status_idx ON marketplace_providers (status, rating_avg);
+CREATE INDEX "marketplace_providers_status_idx" ON "marketplace_providers" (status, rating_avg);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_providers_name_search_idx ON marketplace_providers (name_search);
+CREATE INDEX "marketplace_providers_name_search_idx" ON "marketplace_providers" (name_search);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_provider_verifications (
+CREATE TABLE "marketplace_provider_verifications" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   provider_id uuid NOT NULL REFERENCES marketplace_providers(id),
   from_status text,
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS marketplace_provider_verifications (
 );
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_listings (
+CREATE TABLE "marketplace_listings" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   provider_id uuid NOT NULL REFERENCES marketplace_providers(id),
   category_code text NOT NULL REFERENCES marketplace_categories(code),
@@ -85,12 +85,12 @@ CREATE TABLE IF NOT EXISTS marketplace_listings (
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_listings_provider_idx ON marketplace_listings (provider_id, status);
+CREATE INDEX "marketplace_listings_provider_idx" ON "marketplace_listings" (provider_id, status);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_listings_search_idx ON marketplace_listings (category_code, status);
+CREATE INDEX "marketplace_listings_search_idx" ON "marketplace_listings" (category_code, status);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_offers (
+CREATE TABLE "marketplace_offers" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   listing_id uuid NOT NULL REFERENCES marketplace_listings(id),
   title text NOT NULL,
@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS marketplace_offers (
 );
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_quotes (
+CREATE TABLE "marketplace_quotes" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   reference text NOT NULL UNIQUE,
   provider_id uuid NOT NULL REFERENCES marketplace_providers(id),
@@ -129,12 +129,12 @@ CREATE TABLE IF NOT EXISTS marketplace_quotes (
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_quotes_shop_idx ON marketplace_quotes (shop_id, status);
+CREATE INDEX "marketplace_quotes_shop_idx" ON "marketplace_quotes" (shop_id, status);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_quotes_provider_idx ON marketplace_quotes (provider_id, status);
+CREATE INDEX "marketplace_quotes_provider_idx" ON "marketplace_quotes" (provider_id, status);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_quote_lines (
+CREATE TABLE "marketplace_quote_lines" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   quote_id uuid NOT NULL REFERENCES marketplace_quotes(id),
   listing_id uuid REFERENCES marketplace_listings(id),
@@ -145,10 +145,10 @@ CREATE TABLE IF NOT EXISTS marketplace_quote_lines (
   line_total_minor bigint NOT NULL
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_quote_lines_quote_idx ON marketplace_quote_lines (quote_id);
+CREATE INDEX "marketplace_quote_lines_quote_idx" ON "marketplace_quote_lines" (quote_id);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_orders (
+CREATE TABLE "marketplace_orders" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_number text NOT NULL UNIQUE,
   provider_id uuid NOT NULL REFERENCES marketplace_providers(id),
@@ -176,14 +176,14 @@ CREATE TABLE IF NOT EXISTS marketplace_orders (
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS marketplace_orders_shop_op_uq ON marketplace_orders (shop_id, client_operation_id);
+CREATE UNIQUE INDEX "marketplace_orders_shop_op_uq" ON "marketplace_orders" (shop_id, client_operation_id);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_orders_shop_status_idx ON marketplace_orders (shop_id, status);
+CREATE INDEX "marketplace_orders_shop_status_idx" ON "marketplace_orders" (shop_id, status);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_orders_provider_status_idx ON marketplace_orders (provider_id, status);
+CREATE INDEX "marketplace_orders_provider_status_idx" ON "marketplace_orders" (provider_id, status);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_order_lines (
+CREATE TABLE "marketplace_order_lines" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES marketplace_orders(id),
   listing_id uuid REFERENCES marketplace_listings(id),
@@ -195,10 +195,10 @@ CREATE TABLE IF NOT EXISTS marketplace_order_lines (
   product_id uuid REFERENCES products(id)
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_order_lines_order_idx ON marketplace_order_lines (order_id);
+CREATE INDEX "marketplace_order_lines_order_idx" ON "marketplace_order_lines" (order_id);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_shipments (
+CREATE TABLE "marketplace_shipments" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES marketplace_orders(id),
   carrier_provider_id uuid REFERENCES marketplace_providers(id),
@@ -213,10 +213,10 @@ CREATE TABLE IF NOT EXISTS marketplace_shipments (
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_shipments_order_idx ON marketplace_shipments (order_id);
+CREATE INDEX "marketplace_shipments_order_idx" ON "marketplace_shipments" (order_id);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_shipment_events (
+CREATE TABLE "marketplace_shipment_events" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   shipment_id uuid NOT NULL REFERENCES marketplace_shipments(id),
   from_status text,
@@ -227,10 +227,10 @@ CREATE TABLE IF NOT EXISTS marketplace_shipment_events (
   created_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_shipment_events_shipment_idx ON marketplace_shipment_events (shipment_id, created_at);
+CREATE INDEX "marketplace_shipment_events_shipment_idx" ON "marketplace_shipment_events" (shipment_id, created_at);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_commissions (
+CREATE TABLE "marketplace_commissions" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES marketplace_orders(id),
   provider_id uuid NOT NULL REFERENCES marketplace_providers(id),
@@ -244,12 +244,12 @@ CREATE TABLE IF NOT EXISTS marketplace_commissions (
   created_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS marketplace_commissions_order_uq ON marketplace_commissions (order_id);
+CREATE UNIQUE INDEX "marketplace_commissions_order_uq" ON "marketplace_commissions" (order_id);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_commissions_provider_idx ON marketplace_commissions (provider_id, status);
+CREATE INDEX "marketplace_commissions_provider_idx" ON "marketplace_commissions" (provider_id, status);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_reviews (
+CREATE TABLE "marketplace_reviews" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES marketplace_orders(id),
   provider_id uuid NOT NULL REFERENCES marketplace_providers(id),
@@ -266,12 +266,12 @@ CREATE TABLE IF NOT EXISTS marketplace_reviews (
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX IF NOT EXISTS marketplace_reviews_order_uq ON marketplace_reviews (order_id);
+CREATE UNIQUE INDEX "marketplace_reviews_order_uq" ON "marketplace_reviews" (order_id);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_reviews_provider_idx ON marketplace_reviews (provider_id, status, rating);
+CREATE INDEX "marketplace_reviews_provider_idx" ON "marketplace_reviews" (provider_id, status, rating);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_disputes (
+CREATE TABLE "marketplace_disputes" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   reference text NOT NULL UNIQUE,
   order_id uuid NOT NULL REFERENCES marketplace_orders(id),
@@ -290,12 +290,12 @@ CREATE TABLE IF NOT EXISTS marketplace_disputes (
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_disputes_order_idx ON marketplace_disputes (order_id);
+CREATE INDEX "marketplace_disputes_order_idx" ON "marketplace_disputes" (order_id);
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_disputes_status_idx ON marketplace_disputes (status, created_at);
+CREATE INDEX "marketplace_disputes_status_idx" ON "marketplace_disputes" (status, created_at);
 --> statement-breakpoint
 
-CREATE TABLE IF NOT EXISTS marketplace_dispute_events (
+CREATE TABLE "marketplace_dispute_events" (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   dispute_id uuid NOT NULL REFERENCES marketplace_disputes(id),
   actor_user_id uuid NOT NULL REFERENCES users(id),
@@ -305,4 +305,4 @@ CREATE TABLE IF NOT EXISTS marketplace_dispute_events (
   created_at timestamp with time zone NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS marketplace_dispute_events_dispute_idx ON marketplace_dispute_events (dispute_id, created_at);
+CREATE INDEX "marketplace_dispute_events_dispute_idx" ON "marketplace_dispute_events" (dispute_id, created_at);

@@ -15,7 +15,7 @@ import { AdminMarketplaceClient } from "@/features/admin/AdminMarketplaceClient"
 export const dynamic = "force-dynamic";
 
 export default async function AdminMarketplacePage() {
-  const { actor, t } = await adminPage("marketplace.view");
+  const { actor, t, locale } = await adminPage("marketplace.view");
   const db = await getDb();
 
   // Aggregate metrics
@@ -83,34 +83,34 @@ export default async function AdminMarketplacePage() {
 
       <div className="metrics" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
         <div className="card pad">
-          <div className="cap">Fournisseurs Actifs / En Attente</div>
+          <div className="cap">{t("marketplace.activePendingProviders")}</div>
           <div className="h2" style={{ marginTop: 4 }}>
-            {providersCount?.active ?? 0} <span className="t3" style={{ fontWeight: "normal" }}>/ {providersCount?.pending ?? 0} en revue</span>
+            {providersCount?.active ?? 0} <span className="t3" style={{ fontWeight: "normal" }}>/ {providersCount?.pending ?? 0} {t("marketplace.inReview")}</span>
           </div>
         </div>
 
         <div className="card pad">
-          <div className="cap">Volume Transactions Marketplace</div>
+          <div className="cap">{t("marketplace.marketplaceVolume")}</div>
           <div className="h2" style={{ marginTop: 4 }}>
-            <Money minor={ordersSummary?.volumeMinor ?? 0} />
+            <Money minor={ordersSummary?.volumeMinor ?? 0} locale={locale} />
           </div>
-          <div className="cap" style={{ marginTop: 2 }}>{ordersSummary?.count ?? 0} commandes traitées</div>
+          <div className="cap" style={{ marginTop: 2 }}>{ordersSummary?.count ?? 0} {t("marketplace.ordersProcessed")}</div>
         </div>
 
         <div className="card pad">
-          <div className="cap">Commissions Plateforme</div>
+          <div className="cap">{t("marketplace.platformCommissions")}</div>
           <div className="h2" style={{ marginTop: 4, color: "var(--accent)" }}>
-            <Money minor={commissionSummary?.totalMinor ?? 0} />
+            <Money minor={commissionSummary?.totalMinor ?? 0} locale={locale} />
           </div>
-          <div className="cap" style={{ marginTop: 2 }}>Règle standard 2.0% (v1)</div>
+          <div className="cap" style={{ marginTop: 2 }}>{t("marketplace.commissionRuleNote")}</div>
         </div>
 
         <div className="card pad">
-          <div className="cap">Litiges Ouverts</div>
+          <div className="cap">{t("marketplace.openDisputes")}</div>
           <div className="h2" style={{ marginTop: 4, color: (disputesCount?.open ?? 0) > 0 ? "var(--warn)" : "inherit" }}>
             {disputesCount?.open ?? 0}
           </div>
-          <div className="cap" style={{ marginTop: 2 }}>Arbitrage & médiation</div>
+          <div className="cap" style={{ marginTop: 2 }}>{(disputesCount?.open ?? 0) > 0 ? t("marketplace.openDisputesCount", { count: String(disputesCount?.open ?? 0) }) : t("marketplace.noOpenDisputes")}</div>
         </div>
       </div>
 

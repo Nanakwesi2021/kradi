@@ -40,7 +40,8 @@ describe("Phase 21: Marketplace Commission Calculation & Settlement Readiness", 
     await transitionOrderStatus(db, order.id, providerCtx.shop.merchantId, "fulfilling");
     const completed = await transitionOrderStatus(db, order.id, providerCtx.shop.merchantId, "completed");
 
-    expect(completed.status).toBe("completed");
+    expect(completed).toBeDefined();
+    expect(completed!.status).toBe("completed");
 
     // Commission should have been automatically calculated & recorded
     const [commission] = await db
@@ -49,12 +50,12 @@ describe("Phase 21: Marketplace Commission Calculation & Settlement Readiness", 
       .where(eq(marketplaceCommissions.orderId, order.id));
 
     expect(commission).toBeDefined();
-    expect(commission.ruleVersion).toBe("v1");
-    expect(commission.rateBp).toBe(200);
-    expect(commission.orderAmountMinor).toBe(500000);
+    expect(commission!.ruleVersion).toBe("v1");
+    expect(commission!.rateBp).toBe(200);
+    expect(commission!.orderAmountMinor).toBe(500000);
     // 2.0% of 500,000 minor = 10,000 minor (100.00 MAD)
-    expect(commission.commissionAmountMinor).toBe(10000);
-    expect(commission.status).toBe("pending");
+    expect(commission!.commissionAmountMinor).toBe(10000);
+    expect(commission!.status).toBe("pending");
   });
 
   it("is idempotent: repeated commission calls return identical historical calculation", async () => {

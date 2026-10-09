@@ -1,5 +1,5 @@
 import { Header } from "@/components/ui/Header";
-import { requireMerchant, pageTitle } from "@/server/page";
+import { requireMerchant, pageTitle, getT } from "@/server/page";
 import { getDb } from "@/server/db/client";
 import { listCategories } from "@/server/marketplace/catalog";
 import { getProviderByMerchant } from "@/server/marketplace/provider";
@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function ProviderApplyPage() {
   const ctx = await requireMerchant();
   const db = await getDb();
+  const t = await getT();
 
   const [categories, existingProvider] = await Promise.all([
     listCategories(db),
@@ -19,7 +20,7 @@ export default async function ProviderApplyPage() {
 
   return (
     <>
-      <Header title="Devenir Prestataire · انضم كمزود" backHref="/m/marketplace" backLabel="Marketplace" />
+      <Header title={t("marketplace.joinEcosystem")} backHref="/m/marketplace" backLabel={t("marketplace.title")} />
       <ProviderApplyClient
         categories={categories}
         existingProvider={existingProvider}

@@ -59,7 +59,7 @@ describe("Phase 21: Security, IDOR & Multi-Tenant Isolation", () => {
         quoteId: rfq.id,
         providerMerchantId: intruderMerchant.shop.merchantId,
         validUntil: new Date(Date.now() + 86400000),
-        lines: [{ id: rfq.lines[0].id, unitPriceMinor: 10000 }],
+        lines: [{ id: rfq.lines[0]!.id, unitPriceMinor: 10000 }],
       })
     ).rejects.toThrow();
   });
@@ -82,7 +82,7 @@ describe("Phase 21: Security, IDOR & Multi-Tenant Isolation", () => {
       quoteId: rfq.id,
       providerMerchantId: providerCtx.shop.merchantId,
       validUntil: new Date(Date.now() + 86400000),
-      lines: [{ id: rfq.lines[0].id, unitPriceMinor: 20000 }],
+      lines: [{ id: rfq.lines[0]!.id, unitPriceMinor: 20000 }],
     });
 
     await acceptQuote(db, buyerA, rfq.id);

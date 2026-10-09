@@ -1,6 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { Header } from "@/components/ui/Header";
-import { requireMerchant, pageTitle } from "@/server/page";
+import { requireMerchant, pageTitle, getT } from "@/server/page";
 import { getDb } from "@/server/db/client";
 import { marketplaceOrders, marketplaceProviders, marketplaceReviews } from "@/server/db/schema";
 import { MerchantOrdersClient } from "@/features/marketplace/MerchantOrdersClient";
@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function MarketplaceOrdersPage() {
   const ctx = await requireMerchant();
   const db = await getDb();
+  const t = await getT();
 
   const orders = await db
     .select({
@@ -35,7 +36,7 @@ export default async function MarketplaceOrdersPage() {
 
   return (
     <>
-      <Header title="Mes Commandes · طلباتي" backHref="/m/marketplace" backLabel="Marketplace" />
+      <Header title={t("marketplace.myOrders")} backHref="/m/marketplace" backLabel={t("marketplace.title")} />
       <MerchantOrdersClient initialOrders={orders.map((o) => ({ ...o, hasReview: Boolean(o.hasReview) }))} />
     </>
   );

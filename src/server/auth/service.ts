@@ -16,7 +16,7 @@ import type { Actor } from "./context";
 export const SESSION_COOKIE = "kredi_session";
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const OTP_TTL_MS = 5 * 60 * 1000;
-const OTP_MAX_ATTEMPTS = 5;
+export const OTP_MAX_ATTEMPTS = 5;
 const OTP_PER_PHONE_10MIN = 3;
 const OTP_PER_PHONE_DAY = 10;
 const MINUTE = 60_000;
@@ -35,15 +35,34 @@ export async function hitRateLimit(db: Executor, bucket: string, max: number, wi
 
 const codeHash = (phone: string, code: string) => hmac(`otp:${phone}:${code}`);
 
-export async function requestOtp(db: Db, rawPhone: string, locale: Locale, requestId: string) {
+export async function requestOtp(
+  db: Db,
+  rawPhone: string,
+  locale: Locale,
+  requestId: string,
+  options: { ip?: string | null; enforceCooldown?: boolean } = {},
+) {
   const phone = normalizeMoroccanMobile(rawPhone);
   if (!phone) throw new AppError("VALIDATION", { fields: { phone: "phone" } });
+
+  if (options.enforceCooldown) {
+    if (await hitRateLimit(db, `otp:cooldown:${phone}`, 1, 60 * 1000)) {
+      throw new AppError("RATE_LIMITED", { reason: "cooldown_active", cooldownSeconds: 60 });
+    }
+  }
 
   if (
     (await hitRateLimit(db, `otp:10m:${phone}`, OTP_PER_PHONE_10MIN, 10 * MINUTE)) ||
     (await hitRateLimit(db, `otp:day:${phone}`, OTP_PER_PHONE_DAY, 24 * 60 * MINUTE))
   ) {
     throw new AppError("RATE_LIMITED");
+  }
+
+  if (options.ip) {
+    const cleanIp = options.ip.split(",")[0]!.trim();
+    if (cleanIp.length > 0 && (await hitRateLimit(db, `otp:ip:10m:${cleanIp}`, 10, 10 * MINUTE))) {
+      throw new AppError("RATE_LIMITED", { reason: "ip_rate_limited" });
+    }
   }
 
   const provider = getSmsProvider();

@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useI18n } from "@/i18n/client";
+import type { ProviderStatus, marketplaceProviders } from "@/server/db/schema";
 
 interface CategoryItem {
   id: string;
@@ -11,13 +13,16 @@ interface CategoryItem {
   kind: string;
 }
 
+type ExistingProviderItem = typeof marketplaceProviders.$inferSelect;
+
 export function ProviderApplyClient({
   categories,
   existingProvider,
 }: {
   categories: CategoryItem[];
-  existingProvider: any | null;
+  existingProvider: ExistingProviderItem | null;
 }) {
+  const { t, dir } = useI18n();
   const [name, setName] = useState("");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [rc, setRc] = useState("");
@@ -34,19 +39,19 @@ export function ProviderApplyClient({
       <div className="scroll" style={{ gap: 14 }}>
         <div className="card pad stack-sm">
           <span className={`badge ${existingProvider.status === "active" ? "bg-accent" : existingProvider.status === "verified" ? "bg-info" : "bg-neutral"}`}>
-            Statut: {existingProvider.status}
+            {t("marketplace.statusLabel", { status: existingProvider.status })}
           </span>
           <h2 className="h2" style={{ margin: "6px 0 0" }}>{existingProvider.name}</h2>
           <p className="t2">
-            Votre dossier de prestataire est enregistré sous la référence <strong>{existingProvider.reference}</strong>.
+            {t("marketplace.applicationSubmittedNotice", { reference: existingProvider.slug ?? existingProvider.id.slice(0, 8) })}
           </p>
           <div className="card pad" style={{ backgroundColor: "var(--bg-neutral, #f8f9fa)" }}>
-            <div className="t3">Niveau de vérification: <strong>{existingProvider.verificationTier}</strong></div>
-            <div className="t3">ICE: <strong>{existingProvider.ice ?? "Non renseigné"}</strong></div>
-            <div className="t3">Commandes réalisées: <strong>{existingProvider.orderCount}</strong></div>
+            <div className="t3">{t("marketplace.verificationLevel")} <strong>{existingProvider.verificationTier}</strong></div>
+            <div className="t3">{t("marketplace.ice")} <strong>{existingProvider.ice ?? t("marketplace.notSpecified")}</strong></div>
+            <div className="t3">{t("marketplace.ordersCompleted")} <strong>{existingProvider.orderCount}</strong></div>
           </div>
           <Link href="/m/marketplace" className="btn b-outline" style={{ marginTop: 12, textAlign: "center" }}>
-            Retour à la Marketplace
+            {t("marketplace.backToMarketplace")}
           </Link>
         </div>
       </div>
@@ -62,7 +67,7 @@ export function ProviderApplyClient({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim() || selectedCategories.length === 0 || !email.trim()) {
-      alert("Veuillez renseigner le nom de l'entreprise, au moins une catégorie et un email valide.");
+      alert(t("validation.name"));
       return;
     }
 
@@ -85,12 +90,12 @@ export function ProviderApplyClient({
 
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors de l'enregistrement");
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
       setSubmitted(true);
-    } catch (e: any) {
-      alert(e.message);
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -100,13 +105,12 @@ export function ProviderApplyClient({
     return (
       <div className="scroll" style={{ gap: 14 }}>
         <div className="card pad stack-sm" style={{ textAlign: "center", padding: "32px 16px" }}>
-          <h2 className="h2" style={{ color: "var(--accent)" }}>Candidature Enregistrée !</h2>
+          <h2 className="h2" style={{ color: "var(--accent)" }}>{t("marketplace.applicationRegistered")}</h2>
           <p className="t2">
-            Votre dossier de prestataire a été transmis à l'équipe de vérification KREDI.
-            Vous recevrez une notification dès validation de vos informations légales (RC / ICE).
+            {t("marketplace.joinSubtitle")}
           </p>
           <Link href="/m/marketplace" className="btn b-pri" style={{ marginTop: 14 }}>
-            Retour à la Marketplace
+            {t("marketplace.backToMarketplace")}
           </Link>
         </div>
       </div>
@@ -117,17 +121,17 @@ export function ProviderApplyClient({
     <div className="scroll" style={{ gap: 14 }}>
       <form onSubmit={handleSubmit} className="card pad stack" style={{ gap: 14 }}>
         <div>
-          <h2 className="h2">Rejoignez l'écosystème KREDI</h2>
-          <p className="cap">Proposez vos produits, livraisons ou services aux commerçants de proximité.</p>
+          <h2 className="h2">{t("marketplace.joinEcosystem")}</h2>
+          <p className="cap">{t("marketplace.joinSubtitle")}</p>
         </div>
 
         <div>
-          <label className="lbl">Nom de l'entreprise ou marque *</label>
+          <label className="lbl">{t("marketplace.companyName")}</label>
           <input
             type="text"
             className="inp"
             required
-            placeholder="Ex: Grossiste Atlas SARL"
+            placeholder={t("marketplace.placeholderCompanyName")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             style={{ width: "100%" }}
@@ -135,7 +139,7 @@ export function ProviderApplyClient({
         </div>
 
         <div>
-          <label className="lbl">Catégories d'activités *</label>
+          <label className="lbl">{t("marketplace.activityCategories")}</label>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
             {categories.map((c) => (
               <button
@@ -144,7 +148,7 @@ export function ProviderApplyClient({
                 className={`btn ${selectedCategories.includes(c.code) ? "b-pri" : "b-outline"} sm`}
                 onClick={() => toggleCategory(c.code)}
               >
-                {c.name}
+                {dir === "rtl" && c.nameAr ? c.nameAr : c.name}
               </button>
             ))}
           </div>
@@ -152,7 +156,7 @@ export function ProviderApplyClient({
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <div>
-            <label className="lbl">ICE (15 chiffres)</label>
+            <label className="lbl">{t("marketplace.ice")}</label>
             <input
               type="text"
               className="inp"
@@ -164,11 +168,11 @@ export function ProviderApplyClient({
           </div>
 
           <div>
-            <label className="lbl">Registre du Commerce (RC)</label>
+            <label className="lbl">{t("marketplace.identifiersHeader")}</label>
             <input
               type="text"
               className="inp"
-              placeholder="RC-Casablanca-12345"
+              placeholder={t("marketplace.placeholderRc")}
               value={rc}
               onChange={(e) => setRc(e.target.value)}
               style={{ width: "100%" }}
@@ -178,7 +182,7 @@ export function ProviderApplyClient({
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <div>
-            <label className="lbl">Téléphone professionnel *</label>
+            <label className="lbl">{t("marketplace.businessPhone")}</label>
             <input
               type="tel"
               className="inp"
@@ -190,12 +194,12 @@ export function ProviderApplyClient({
           </div>
 
           <div>
-            <label className="lbl">Email professionnel *</label>
+            <label className="lbl">{t("marketplace.businessEmail")}</label>
             <input
               type="email"
               className="inp"
               required
-              placeholder="contact@entreprise.ma"
+              placeholder={t("marketplace.placeholderEmail")}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               style={{ width: "100%" }}
@@ -204,29 +208,28 @@ export function ProviderApplyClient({
         </div>
 
         <div>
-          <label className="lbl">Région principale d'intervention</label>
+          <label className="lbl">{t("marketplace.primaryRegion")}</label>
           <select
             className="inp"
             value={region}
             onChange={(e) => setRegion(e.target.value)}
             style={{ width: "100%" }}
           >
-            <option value="all_morocco">Tout le Maroc (National)</option>
-            <option value="Casablanca-Settat">Casablanca-Settat</option>
-            <option value="Rabat-Salé-Kénitra">Rabat-Salé-Kénitra</option>
-            <option value="Marrakech-Safi">Marrakech-Safi</option>
-            <option value="Fès-Meknès">Fès-Meknès</option>
-            <option value="Tanger-Tétouan-Al Hoceïma">Tanger-Tétouan</option>
-            <option value="Souss-Massa">Souss-Massa (Agadir)</option>
+            <option value="all_morocco">{t("marketplace.allMorocco")}</option>
+            <option value="Casablanca-Settat">{t("marketplace.regions.casablanca")}</option>
+            <option value="Rabat-Salé-Kénitra">{t("marketplace.regions.rabat")}</option>
+            <option value="Marrakech-Safi">{t("marketplace.regions.marrakech")}</option>
+            <option value="Fès-Meknès">{t("marketplace.regions.fes")}</option>
+            <option value="Tanger-Tétouan-Al Hoceïma">{t("marketplace.regions.tanger")}</option>
           </select>
         </div>
 
         <div>
-          <label className="lbl">Description de votre offre & catalogue</label>
+          <label className="lbl">{t("marketplace.offerDescription")}</label>
           <textarea
             className="inp"
             rows={3}
-            placeholder="Présentez brièvement vos produits, conditions tarifaires et zones desservies..."
+            placeholder={t("marketplace.placeholderDescription")}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             style={{ width: "100%" }}
@@ -234,7 +237,7 @@ export function ProviderApplyClient({
         </div>
 
         <button type="submit" className="btn b-pri" disabled={loading} style={{ width: "100%", marginTop: 8 }}>
-          {loading ? "Transmission du dossier..." : "Soumettre mon dossier de prestataire"}
+          {loading ? t("marketplace.submitting") : t("marketplace.submitApplication")}
         </button>
       </form>
     </div>

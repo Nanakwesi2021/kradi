@@ -1,0 +1,15 @@
+.git
+.github
+.agents
+.gemini
+.next
+.data
+node_modules
+npm-debug.log
+yarn-error.log
+.env*
+!.env.example
+*.md
+tests
+coverage
+scripts/dr-drill.sh

@@ -45,8 +45,8 @@ describe("Phase 21: Marketplace Provider Lifecycle", () => {
       .where(eq(marketplaceProviderVerifications.providerId, provider.id));
 
     expect(verifs.length).toBe(1);
-    expect(verifs[0].toStatus).toBe("applied");
-    expect(verifs[0].notes).toContain("Provider application submitted");
+    expect(verifs[0]!.toStatus).toBe("applied");
+    expect(verifs[0]!.notes).toContain("Provider application submitted");
   });
 
   it("admin transitions provider lifecycle: APPLIED -> VERIFIED -> ACTIVE", async () => {
@@ -69,10 +69,11 @@ describe("Phase 21: Marketplace Provider Lifecycle", () => {
       documentsVerified: ["RC", "ICE"],
     });
 
-    expect(verified.status).toBe("verified");
-    expect(verified.verificationTier).toBe("standard");
-    expect(verified.verifiedAt).not.toBeNull();
-    expect(verified.verifiedBy).toBe(admin.userId);
+    expect(verified).toBeDefined();
+    expect(verified!.status).toBe("verified");
+    expect(verified!.verificationTier).toBe("standard");
+    expect(verified!.verifiedAt).not.toBeNull();
+    expect(verified!.verifiedBy).toBe(admin.userId);
 
     // 2. Transition to ACTIVE
     const active = await transitionProviderStatus(db, admin, {
@@ -81,10 +82,11 @@ describe("Phase 21: Marketplace Provider Lifecycle", () => {
       notes: "Activation complète sur le portail marketplace.",
     });
 
-    expect(active.status).toBe("active");
+    expect(active).toBeDefined();
+    expect(active!.status).toBe("active");
 
     // Public detail access verifies isVerified = true
-    const publicProfile = await getProviderPublic(db, active.id);
+    const publicProfile = await getProviderPublic(db, active!.id);
     expect(publicProfile.isVerified).toBe(true);
     expect(publicProfile.name).toBe("Tazi Équipements POS");
   });
@@ -132,9 +134,10 @@ describe("Phase 21: Marketplace Provider Lifecycle", () => {
       notes: "Signalement d'irrégularités de livraison.",
     });
 
-    expect(suspended.status).toBe("suspended");
+    expect(suspended).toBeDefined();
+    expect(suspended!.status).toBe("suspended");
 
     // Suspended providers cannot be fetched via getProviderPublic
-    await expect(getProviderPublic(db, suspended.id)).rejects.toThrow();
+    await expect(getProviderPublic(db, suspended!.id)).rejects.toThrow();
   });
 });

@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-10-06T00:44:44.406Z",
+  "measuredAt": "2026-10-09T19:59:32.550Z",
   "environment": {
     "postgres": "PostgreSQL 16.15 (Homebrew) on x86_64-apple-darwin23.6.0, compiled by Apple clang version 16.0.0 (clang-1600.0.26.6), 64-bit",
     "node": "v24.14.1",
@@ -9,21 +9,21 @@
   "payments": {
     "count": 2000,
     "concurrency": 50,
-    "wallMs": 48777,
-    "throughputPerSec": 41,
+    "wallMs": 17146,
+    "throughputPerSec": 116.6,
     "initiateMs": {
       "n": 2000,
-      "p50": 546.2,
-      "p95": 738,
-      "p99": 832,
-      "max": 1079
+      "p50": 195.7,
+      "p95": 228.1,
+      "p99": 250.9,
+      "max": 296.5
     },
     "webhookVerifyAndPostMs": {
       "n": 2000,
-      "p50": 563.7,
-      "p95": 782.6,
-      "p99": 974,
-      "max": 1148.2
+      "p50": 203.3,
+      "p95": 244.3,
+      "p99": 269.1,
+      "max": 293.3
     },
     "succeeded": 2000,
     "posted": 2000,
@@ -47,13 +47,13 @@
     "paymentStatus": "refunded"
   },
   "journal": {
-    "ms": 9699,
+    "ms": 3705,
     "payments": 2001,
     "refunds": 1,
     "posted": 2002
   },
   "reconciliation": {
-    "ms": 2969,
+    "ms": 1220,
     "status": "matched",
     "kredi": 2002,
     "provider": 2002,
@@ -62,7 +62,7 @@
     "differenceMinor": 0
   },
   "settlement": {
-    "ms": 17699,
+    "ms": 5235,
     "reports": 1,
     "items": 2002,
     "gross": 5510930,
@@ -72,7 +72,7 @@
     "reconciliation": "matched"
   },
   "trialBalance": {
-    "ms": 16,
+    "ms": 8,
     "balanced": true,
     "debits": 11037414,
     "credits": 11037414,
@@ -80,7 +80,7 @@
     "openReceivable": 0
   },
   "integrity": {
-    "ms": 102,
+    "ms": 52,
     "newFindings": 0,
     "checks": 16
   }

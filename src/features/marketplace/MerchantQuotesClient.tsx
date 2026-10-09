@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Money } from "@/components/ui/Money";
+import { useI18n } from "@/i18n/client";
 import type { QuoteStatus } from "@/server/db/schema";
 
 interface QuoteItem {
@@ -24,6 +25,7 @@ export function MerchantQuotesClient({
 }: {
   initialQuotes: QuoteItem[];
 }) {
+  const { t, locale } = useI18n();
   const [quotes, setQuotes] = useState(initialQuotes);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -41,7 +43,7 @@ export function MerchantQuotesClient({
 
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors de l'acceptation");
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
       // Convert to order
@@ -57,16 +59,16 @@ export function MerchantQuotesClient({
 
       if (!ordRes.ok) {
         const err = await ordRes.json();
-        throw new Error(err.message ?? "Erreur lors de la création de commande");
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
       const ord = await ordRes.json();
       setQuotes((prev) =>
         prev.map((q) => (q.id === quoteId ? { ...q, status: "accepted" } : q))
       );
-      setMessage(`Devis accepté et transformé en commande (${ord.orderNumber}) !`);
-    } catch (e: any) {
-      alert(e.message);
+      setMessage(`${t("marketplace.acceptAndOrder")}: ${ord.orderNumber}`);
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : String(e));
     } finally {
       setLoadingId(null);
     }
@@ -86,33 +88,33 @@ export function MerchantQuotesClient({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
               <div>
                 <span className={`badge ${q.status === "quoted" ? "bg-accent" : q.status === "accepted" ? "bg-info" : "bg-neutral"}`}>
-                  {q.status === "requested" ? "En attente du fournisseur" : q.status === "quoted" ? "Devis Reçu" : q.status}
+                  {q.status}
                 </span>
                 <h3 className="h3" style={{ margin: "4px 0 0" }}>{q.reference}</h3>
-                <div className="cap">Fournisseur: {q.providerName}</div>
+                <div className="cap">{t("marketplace.providerHeader")}: {q.providerName}</div>
               </div>
 
               <div style={{ textAlign: "right" }}>
                 {q.totalMinor > 0 ? (
                   <div className="h3" style={{ color: "var(--accent)" }}>
-                    <Money minor={q.totalMinor} />
+                    <Money minor={q.totalMinor} locale={locale} />
                   </div>
                 ) : (
-                  <span className="cap">Prix à fixer</span>
+                  <span className="cap">{t("marketplace.priceToBeSet")}</span>
                 )}
-                <div className="cap">Version v{q.version}</div>
+                <div className="cap">v{q.version}</div>
               </div>
             </div>
 
             {q.requestNotes ? (
               <div className="t2" style={{ backgroundColor: "var(--bg-neutral, #f8f9fa)", padding: "6px 10px", borderRadius: 4 }}>
-                <strong>Votre demande:</strong> {q.requestNotes}
+                <strong>{t("marketplace.yourRequest")}</strong> {q.requestNotes}
               </div>
             ) : null}
 
             {q.providerNotes ? (
               <div className="t2" style={{ backgroundColor: "var(--bg-neutral, #f1f3f4)", padding: "6px 10px", borderRadius: 4 }}>
-                <strong>Offre fournisseur:</strong> {q.providerNotes}
+                <strong>{t("marketplace.providerOffer")}</strong> {q.providerNotes}
               </div>
             ) : null}
 
@@ -123,7 +125,7 @@ export function MerchantQuotesClient({
                   disabled={loadingId === q.id}
                   onClick={() => handleAccept(q.id)}
                 >
-                  {loadingId === q.id ? "Validation..." : "Accepter & Commander"}
+                  {loadingId === q.id ? t("marketplace.accepting") : t("marketplace.acceptAndOrder")}
                 </button>
               </div>
             ) : null}
@@ -132,7 +134,7 @@ export function MerchantQuotesClient({
 
         {quotes.length === 0 ? (
           <div className="card pad" style={{ textAlign: "center", padding: "32px 16px" }}>
-            <div className="cap">Aucune demande de devis en cours.</div>
+            <div className="cap">{t("marketplace.noQuotesYet")}</div>
           </div>
         ) : null}
       </div>

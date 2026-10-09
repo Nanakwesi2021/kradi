@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Icon } from "@/components/ui/Icon";
 import { Money } from "@/components/ui/Money";
+import { useI18n } from "@/i18n/client";
 
 interface ListingItem {
   id: string;
@@ -44,12 +44,13 @@ interface CategoryItem {
 export function MarketplaceClient({
   categories,
   initialListings,
-  shopId,
+  shopId: _shopId,
 }: {
   categories: CategoryItem[];
   initialListings: ListingItem[];
   shopId: string;
 }) {
+  const { locale, dir, t } = useI18n();
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedRegion, setSelectedRegion] = useState<string>("all_morocco");
   const [searchQuery, setSearchQuery] = useState("");
@@ -104,16 +105,17 @@ export function MarketplaceClient({
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors de la commande");
+        const err = (await res.json()) as { message?: string };
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
-      const ord = await res.json();
-      setStatusMessage(`Commande confirmée avec succès (Réf: ${ord.orderNumber}) !`);
+      const ord = (await res.json()) as { orderNumber: string };
+      setStatusMessage(`${t("marketplace.order")} #${ord.orderNumber}`);
       setOrderModalListing(null);
       setOrderNotes("");
-    } catch (e: any) {
-      alert(e.message);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      alert(msg);
     } finally {
       setSubmitting(false);
     }
@@ -131,7 +133,7 @@ export function MarketplaceClient({
         body: JSON.stringify({
           providerId: quoteModalListing.provider.id,
           listingId: quoteModalListing.id,
-          requestNotes: orderNotes.trim() || "Demande de devis pour commande régulière",
+          requestNotes: orderNotes.trim() || null,
           lines: [
             {
               listingId: quoteModalListing.id,
@@ -144,16 +146,17 @@ export function MarketplaceClient({
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors de la demande de devis");
+        const err = (await res.json()) as { message?: string };
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
-      const quote = await res.json();
-      setStatusMessage(`Demande de devis envoyée (Réf: ${quote.reference}). Le prestataire vous répondra sous 24h.`);
+      const quote = (await res.json()) as { reference: string };
+      setStatusMessage(`${t("marketplace.requestQuote")} (${quote.reference})`);
       setQuoteModalListing(null);
       setOrderNotes("");
-    } catch (e: any) {
-      alert(e.message);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      alert(msg);
     } finally {
       setSubmitting(false);
     }
@@ -170,13 +173,13 @@ export function MarketplaceClient({
       {/* Top quick navigation shortcuts */}
       <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
         <Link href="/m/marketplace/quotes" className="btn b-outline sm" style={{ whiteSpace: "nowrap" }}>
-          Mes Devis
+          {t("marketplace.myQuotes")}
         </Link>
         <Link href="/m/marketplace/orders" className="btn b-outline sm" style={{ whiteSpace: "nowrap" }}>
-          Mes Commandes
+          {t("marketplace.myOrders")}
         </Link>
         <Link href="/m/marketplace/apply" className="btn b-ghost sm" style={{ whiteSpace: "nowrap" }}>
-          + Devenir Fournisseur
+          {t("marketplace.becomeProvider")}
         </Link>
       </div>
 
@@ -185,7 +188,7 @@ export function MarketplaceClient({
         <input
           type="search"
           className="inp"
-          placeholder="Rechercher produit, grossiste, TPE, transport..."
+          placeholder={t("marketplace.searchPlaceholder")}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           style={{ width: "100%" }}
@@ -193,37 +196,36 @@ export function MarketplaceClient({
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 8 }}>
           <div>
-            <label className="lbl">Catégorie</label>
+            <label className="lbl">{t("marketplace.category")}</label>
             <select
               className="inp"
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
               style={{ width: "100%" }}
             >
-              <option value="all">Toutes les catégories</option>
+              <option value="all">{t("marketplace.allCategories")}</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.code}>
-                  {c.name}
+                  {dir === "rtl" && c.nameAr ? c.nameAr : c.name}
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="lbl">Région</label>
+            <label className="lbl">{t("marketplace.region")}</label>
             <select
               className="inp"
               value={selectedRegion}
               onChange={(e) => setSelectedRegion(e.target.value)}
               style={{ width: "100%" }}
             >
-              <option value="all_morocco">Tout le Maroc</option>
-              <option value="Casablanca-Settat">Casablanca-Settat</option>
-              <option value="Rabat-Salé-Kénitra">Rabat-Salé-Kénitra</option>
-              <option value="Marrakech-Safi">Marrakech-Safi</option>
-              <option value="Fès-Meknès">Fès-Meknès</option>
-              <option value="Tanger-Tétouan-Al Hoceïma">Tanger-Tétouan</option>
-              <option value="Souss-Massa">Souss-Massa (Agadir)</option>
+              <option value="all_morocco">{t("marketplace.allMorocco")}</option>
+              <option value="Casablanca-Settat">{t("marketplace.regions.casablanca")}</option>
+              <option value="Rabat-Salé-Kénitra">{t("marketplace.regions.rabat")}</option>
+              <option value="Marrakech-Safi">{t("marketplace.regions.marrakech")}</option>
+              <option value="Fès-Meknès">{t("marketplace.regions.fes")}</option>
+              <option value="Tanger-Tétouan-Al Hoceïma">{t("marketplace.regions.tanger")}</option>
             </select>
           </div>
         </div>
@@ -236,14 +238,14 @@ export function MarketplaceClient({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
               <div>
                 <span className="badge bg-neutral" style={{ fontSize: 11, marginBottom: 4 }}>
-                  {l.category.name}
+                  {dir === "rtl" && l.category.nameAr ? l.category.nameAr : l.category.name}
                 </span>
                 <h3 className="h3" style={{ margin: 0 }}>{l.title}</h3>
                 <div className="cap" style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
                   <span>{l.provider.name}</span>
                   {l.provider.isVerified ? (
                     <span className="badge bg-accent" style={{ fontSize: 10, padding: "2px 6px" }}>
-                      ✓ Vérifié KREDI
+                      {t("marketplace.verifiedBadge")}
                     </span>
                   ) : null}
                   {l.provider.ratingCount > 0 ? (
@@ -255,13 +257,13 @@ export function MarketplaceClient({
               <div style={{ textAlign: "right" }}>
                 {l.priceMinor ? (
                   <div className="h3" style={{ color: "var(--accent)" }}>
-                    <Money minor={l.priceMinor} />
+                    <Money minor={l.priceMinor} locale={locale} />
                     <span className="cap" style={{ fontSize: 11 }}> / {l.unit}</span>
                   </div>
                 ) : (
-                  <span className="badge bg-neutral">Sur devis</span>
+                  <span className="badge bg-neutral">{t("marketplace.onQuote")}</span>
                 )}
-                <div className="cap" style={{ fontSize: 11 }}>Délai: {l.leadTimeDays} j</div>
+                <div className="cap" style={{ fontSize: 11 }}>{l.leadTimeDays} j</div>
               </div>
             </div>
 
@@ -269,24 +271,26 @@ export function MarketplaceClient({
 
             <div style={{ display: "flex", gap: 8, marginTop: 8, justifyContent: "flex-end" }}>
               <button
+                type="button"
                 className="btn b-ghost sm"
                 onClick={() => {
                   setQuoteModalListing(l);
                   setQuantity(1);
                 }}
               >
-                Demander un devis
+                {t("marketplace.requestQuote")}
               </button>
 
               {l.priceMinor ? (
                 <button
+                  type="button"
                   className="btn b-pri sm"
                   onClick={() => {
                     setOrderModalListing(l);
                     setQuantity(1);
                   }}
                 >
-                  Commander
+                  {t("marketplace.order")}
                 </button>
               ) : null}
             </div>
@@ -295,7 +299,7 @@ export function MarketplaceClient({
 
         {filteredListings.length === 0 ? (
           <div className="card pad" style={{ textAlign: "center", padding: "32px 16px" }}>
-            <div className="cap">Aucune offre trouvée pour ces critères de recherche.</div>
+            <div className="cap">{t("marketplace.noOffersFound")}</div>
           </div>
         ) : null}
       </div>
@@ -304,11 +308,11 @@ export function MarketplaceClient({
       {orderModalListing ? (
         <div className="modal-backdrop" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
           <div className="card pad" style={{ width: 400, maxWidth: "90%", backgroundColor: "var(--bg-card, #fff)" }}>
-            <h3 className="h3">Commander: {orderModalListing.title}</h3>
-            <p className="cap">Fournisseur: {orderModalListing.provider.name}</p>
+            <h3 className="h3">{t("marketplace.order")}: {orderModalListing.title}</h3>
+            <p className="cap">{orderModalListing.provider.name}</p>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Quantité ({orderModalListing.unit}s)</label>
+              <label className="lbl">{t("marketplace.orderQuantity")} ({orderModalListing.unit}s)</label>
               <input
                 type="number"
                 min={1}
@@ -320,7 +324,7 @@ export function MarketplaceClient({
             </div>
 
             <div style={{ marginTop: 10 }}>
-              <label className="lbl">Ville de livraison</label>
+              <label className="lbl">{t("marketplace.deliveryCity")}</label>
               <input
                 type="text"
                 className="inp"
@@ -331,11 +335,11 @@ export function MarketplaceClient({
             </div>
 
             <div style={{ marginTop: 10 }}>
-              <label className="lbl">Instructions de livraison</label>
+              <label className="lbl">{t("marketplace.deliveryInstructions")}</label>
               <textarea
                 className="inp"
                 rows={2}
-                placeholder="Ex: Livrer le matin, sonner au hanout..."
+                placeholder={t("marketplace.deliveryInstructionsPlaceholder")}
                 value={orderNotes}
                 onChange={(e) => setOrderNotes(e.target.value)}
                 style={{ width: "100%" }}
@@ -344,19 +348,19 @@ export function MarketplaceClient({
 
             <div style={{ marginTop: 14, padding: "10px", backgroundColor: "var(--bg-neutral, #f1f3f4)", borderRadius: 6 }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <span>Total estimé:</span>
+                <span>{t("marketplace.estimatedTotal")}</span>
                 <strong>
-                  <Money minor={(orderModalListing.priceMinor ?? 0) * quantity} />
+                  <Money minor={(orderModalListing.priceMinor ?? 0) * quantity} locale={locale} />
                 </strong>
               </div>
             </div>
 
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 18 }}>
-              <button className="btn b-ghost" onClick={() => setOrderModalListing(null)}>
-                Annuler
+              <button type="button" className="btn b-ghost" onClick={() => setOrderModalListing(null)}>
+                {t("common.cancel")}
               </button>
-              <button className="btn b-pri" disabled={submitting} onClick={handleDirectOrder}>
-                {submitting ? "Validation..." : "Valider la commande"}
+              <button type="button" className="btn b-pri" disabled={submitting} onClick={handleDirectOrder}>
+                {submitting ? t("common.loading") : t("marketplace.order")}
               </button>
             </div>
           </div>
@@ -367,11 +371,11 @@ export function MarketplaceClient({
       {quoteModalListing ? (
         <div className="modal-backdrop" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
           <div className="card pad" style={{ width: 400, maxWidth: "90%", backgroundColor: "var(--bg-card, #fff)" }}>
-            <h3 className="h3">Demander un devis</h3>
+            <h3 className="h3">{t("marketplace.requestQuote")}</h3>
             <p className="cap">{quoteModalListing.title} · {quoteModalListing.provider.name}</p>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Quantité souhaitée ({quoteModalListing.unit}s)</label>
+              <label className="lbl">{t("marketplace.orderQuantity")} ({quoteModalListing.unit}s)</label>
               <input
                 type="number"
                 min={1}
@@ -383,11 +387,11 @@ export function MarketplaceClient({
             </div>
 
             <div style={{ marginTop: 10 }}>
-              <label className="lbl">Précisions & Besoins particuliers</label>
+              <label className="lbl">{t("marketplace.detailsAndNeeds")}</label>
               <textarea
                 className="inp"
                 rows={3}
-                placeholder="Ex: Délais souhaités, fréquence de réapprovisionnement..."
+                placeholder={t("marketplace.detailsPlaceholder")}
                 value={orderNotes}
                 onChange={(e) => setOrderNotes(e.target.value)}
                 style={{ width: "100%" }}
@@ -395,11 +399,11 @@ export function MarketplaceClient({
             </div>
 
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 18 }}>
-              <button className="btn b-ghost" onClick={() => setQuoteModalListing(null)}>
-                Annuler
+              <button type="button" className="btn b-ghost" onClick={() => setQuoteModalListing(null)}>
+                {t("common.cancel")}
               </button>
-              <button className="btn b-pri" disabled={submitting} onClick={handleRequestQuote}>
-                {submitting ? "Envoi..." : "Envoyer la demande"}
+              <button type="button" className="btn b-pri" disabled={submitting} onClick={handleRequestQuote}>
+                {submitting ? t("common.sending") : t("marketplace.requestQuote")}
               </button>
             </div>
           </div>

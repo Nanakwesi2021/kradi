@@ -46,7 +46,7 @@ describe("Phase 21: Marketplace Catalog & Search Discovery", () => {
     // 2. Query filter
     const couscousResults = await searchListings(db, { query: "couscous" });
     expect(couscousResults.length).toBe(1);
-    expect(couscousResults[0].title).toContain("Couscous Dari");
+    expect(couscousResults[0]!.title).toContain("Couscous Dari");
 
     // 3. Category filter
     const foodResults = await searchListings(db, { categoryCode: "suppliers_food" });
@@ -73,7 +73,7 @@ describe("Phase 21: Marketplace Catalog & Search Discovery", () => {
 
     expect(detail.id).toBe(created.id);
     expect(detail.offers.length).toBe(1);
-    expect(detail.offers[0].title).toContain("Palette 24 Cartons");
+    expect(detail.offers[0]!.title).toContain("Palette 24 Cartons");
     expect(detail.provider.name).toBe(provider.name);
     expect(detail.provider.isVerified).toBe(true);
   });

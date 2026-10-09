@@ -190,6 +190,10 @@ export async function provideQuote(
       .from(marketplaceQuoteLines)
       .where(eq(marketplaceQuoteLines.quoteId, quote.id));
 
+    if (!updatedQuote) {
+      throw new AppError("INTERNAL", { reason: "Failed to update quote" });
+    }
+
     return { ...updatedQuote, lines };
   });
 }

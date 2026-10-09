@@ -61,8 +61,9 @@ describe("Phase 21: Marketplace Reviews & Anti-Manipulation", () => {
       .from(marketplaceProviders)
       .where(eq(marketplaceProviders.id, provider.id));
 
-    expect(pUpdated.ratingCount).toBe(1);
-    expect(pUpdated.ratingAvg).toBe(500); // 5.00 stars = 500
+    expect(pUpdated).toBeDefined();
+    expect(pUpdated!.ratingCount).toBe(1);
+    expect(pUpdated!.ratingAvg).toBe(500); // 5.00 stars = 500
 
     // 5. Duplicate review on the same order fails (anti-manipulation)
     await expect(
@@ -112,6 +113,6 @@ describe("Phase 21: Marketplace Reviews & Anti-Manipulation", () => {
 
     const reviews = await listReviewsForProvider(db, provider.id);
     expect(reviews.length).toBe(1);
-    expect(reviews[0].providerReply).toBeDefined();
+    expect(reviews[0]!.providerReply).toBeDefined();
   });
 });

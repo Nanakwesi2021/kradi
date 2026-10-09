@@ -202,6 +202,10 @@ export async function transitionProviderStatus(
     createdAt: now,
   });
 
+  if (!updated) {
+    throw new AppError("INTERNAL", { reason: "Failed to update provider status" });
+  }
+
   return updated;
 }
 

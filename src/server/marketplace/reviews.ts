@@ -87,6 +87,10 @@ export async function submitReview(
         })
         .where(eq(marketplaceProviders.id, order.providerId));
 
+      if (!review) {
+        throw new AppError("INTERNAL", { reason: "Failed to create review" });
+      }
+
       return review;
     });
   } catch (err) {
@@ -133,6 +137,10 @@ export async function replyToReview(
     })
     .where(eq(marketplaceReviews.id, review.id))
     .returning();
+
+  if (!updated) {
+    throw new AppError("INTERNAL", { reason: "Failed to update review reply" });
+  }
 
   return updated;
 }

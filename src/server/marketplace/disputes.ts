@@ -200,6 +200,10 @@ export async function resolveDispute(
       createdAt: now,
     });
 
+    if (!updated) {
+      throw new AppError("INTERNAL", { reason: "Failed to resolve dispute" });
+    }
+
     return updated;
   });
 }

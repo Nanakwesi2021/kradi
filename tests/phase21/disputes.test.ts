@@ -45,7 +45,8 @@ describe("Phase 21: Marketplace Dispute Resolution Workflow", () => {
 
     // Order status should now reflect disputed
     const [ord] = await db.select().from(marketplaceOrders).where(eq(marketplaceOrders.id, order.id));
-    expect(ord.status).toBe("disputed");
+    expect(ord).toBeDefined();
+    expect(ord!.status).toBe("disputed");
 
     // 2. Add provider explanation event
     await addDisputeEvent(

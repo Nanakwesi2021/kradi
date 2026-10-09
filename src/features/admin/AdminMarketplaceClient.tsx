@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Money } from "@/components/ui/Money";
+import { useI18n } from "@/i18n/client";
 import type { ProviderStatus, DisputeStatus } from "@/server/db/schema";
 
 interface ProviderRow {
@@ -39,6 +40,7 @@ export function AdminMarketplaceClient({
   providers: ProviderRow[];
   disputes: DisputeRow[];
 }) {
+  const { t, locale } = useI18n();
   const [tab, setTab] = useState<"providers" | "disputes">("providers");
   const [providers, setProviders] = useState(initialProviders);
   const [disputes, setDisputes] = useState(initialDisputes);
@@ -75,7 +77,7 @@ export function AdminMarketplaceClient({
 
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors de la mise à jour");
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
       setProviders((prev) =>
@@ -86,11 +88,11 @@ export function AdminMarketplaceClient({
         )
       );
 
-      setActionMessage(`Fournisseur "${verifyTarget.name}" mis à jour avec statut: ${verifyStatus}`);
+      setActionMessage(`${verifyTarget.name}: ${verifyStatus}`);
       setVerifyTarget(null);
       setVerifyNotes("");
-    } catch (e: any) {
-      alert(e.message);
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -115,7 +117,7 @@ export function AdminMarketplaceClient({
 
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.message ?? "Erreur lors de la résolution");
+        throw new Error(err.message ?? t("errors.INTERNAL"));
       }
 
       setDisputes((prev) =>
@@ -126,11 +128,11 @@ export function AdminMarketplaceClient({
         )
       );
 
-      setActionMessage(`Litige ${disputeTarget.reference} résolu avec succès.`);
+      setActionMessage(`${disputeTarget.reference}: ${disputeAction}`);
       setDisputeTarget(null);
       setDisputeResolution("");
-    } catch (e: any) {
-      alert(e.message);
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -149,13 +151,13 @@ export function AdminMarketplaceClient({
           className={`btn ${tab === "providers" ? "b-pri" : "b-ghost"} sm`}
           onClick={() => setTab("providers")}
         >
-          Dossiers Fournisseurs ({providers.length})
+          {t("marketplace.tabProviders", { count: providers.length })}
         </button>
         <button
           className={`btn ${tab === "disputes" ? "b-pri" : "b-ghost"} sm`}
           onClick={() => setTab("disputes")}
         >
-          Médiation Litiges ({disputes.filter((d) => d.status === "open").length})
+          {t("marketplace.tabDisputes", { count: disputes.filter((d) => d.status === "open").length })}
         </button>
       </div>
 
@@ -164,13 +166,13 @@ export function AdminMarketplaceClient({
           <table className="tbl" style={{ width: "100%", textAlign: "left" }}>
             <thead>
               <tr>
-                <th>Prestataire / Entreprise</th>
-                <th>Catégories</th>
-                <th>RC / ICE</th>
-                <th>Statut</th>
-                <th>Niveau</th>
-                <th>Commandes</th>
-                <th>Action</th>
+                <th>{t("marketplace.providerHeader")}</th>
+                <th>{t("marketplace.activityCategories")}</th>
+                <th>{t("marketplace.identifiersHeader")}</th>
+                <th>{t("marketplace.statusHeader")}</th>
+                <th>{t("marketplace.tierHeader")}</th>
+                <th>{t("marketplace.reputationHeader")}</th>
+                <th>{t("marketplace.actionHeader")}</th>
               </tr>
             </thead>
             <tbody>
@@ -188,7 +190,7 @@ export function AdminMarketplaceClient({
                     ))}
                   </td>
                   <td>
-                    <div className="t3">ICE: {p.ice ?? "Non renseigné"}</div>
+                    <div className="t3">{t("marketplace.ice")} {p.ice ?? t("marketplace.notSpecified")}</div>
                     <div className="cap">RC: {p.businessRegistration ?? "—"}</div>
                   </td>
                   <td>
@@ -199,7 +201,7 @@ export function AdminMarketplaceClient({
                   <td>
                     <span className="badge bg-neutral">{p.verificationTier}</span>
                   </td>
-                  <td>{p.orderCount}</td>
+                  <td>{t("marketplace.ordersCount", { count: p.orderCount })}</td>
                   <td>
                     <button
                       className="btn b-outline sm"
@@ -208,7 +210,7 @@ export function AdminMarketplaceClient({
                         setVerifyStatus(p.status === "applied" ? "verified" : "active");
                       }}
                     >
-                      Arbitrer / Modifier
+                      {t("marketplace.resolve")}
                     </button>
                   </td>
                 </tr>
@@ -221,13 +223,13 @@ export function AdminMarketplaceClient({
           <table className="tbl" style={{ width: "100%", textAlign: "left" }}>
             <thead>
               <tr>
-                <th>Réf. Litige</th>
-                <th>Commande</th>
-                <th>Fournisseur</th>
-                <th>Motif</th>
-                <th>Montant Réclamé</th>
-                <th>Statut</th>
-                <th>Action</th>
+                <th>{t("marketplace.disputeReference")}</th>
+                <th>{t("marketplace.orderNumber")}</th>
+                <th>{t("marketplace.providerHeader")}</th>
+                <th>{t("marketplace.reasonHeader")}</th>
+                <th>{t("marketplace.amountHeader")}</th>
+                <th>{t("marketplace.statusHeader")}</th>
+                <th>{t("marketplace.actionHeader")}</th>
               </tr>
             </thead>
             <tbody>
@@ -237,7 +239,7 @@ export function AdminMarketplaceClient({
                   <td>{d.orderNumber}</td>
                   <td>{d.providerName}</td>
                   <td><span className="badge bg-warn">{d.reason}</span></td>
-                  <td><Money minor={d.claimAmountMinor} /></td>
+                  <td><Money minor={d.claimAmountMinor} locale={locale} /></td>
                   <td>
                     <span className={`badge ${d.status === "resolved" ? "bg-accent" : d.status === "open" ? "bg-warn" : "bg-neutral"}`}>
                       {d.status}
@@ -249,10 +251,10 @@ export function AdminMarketplaceClient({
                         className="btn b-pri sm"
                         onClick={() => setDisputeTarget(d)}
                       >
-                        Résoudre
+                        {t("marketplace.resolve")}
                       </button>
                     ) : (
-                      <span className="cap">Clôturé</span>
+                      <span className="cap">{t("marketplace.closed")}</span>
                     )}
                   </td>
                 </tr>
@@ -260,7 +262,7 @@ export function AdminMarketplaceClient({
               {disputes.length === 0 ? (
                 <tr>
                   <td colSpan={7} style={{ textAlign: "center", padding: 24 }} className="cap">
-                    Aucun litige marketplace en cours.
+                    {t("marketplace.noDisputesInProgress")}
                   </td>
                 </tr>
               ) : null}
@@ -269,49 +271,47 @@ export function AdminMarketplaceClient({
         </div>
       )}
 
-      {/* Modal Fournisseur Verification */}
+      {/* Modal Provider Verification */}
       {verifyTarget ? (
         <div className="modal-backdrop" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
           <div className="card pad" style={{ width: 440, maxWidth: "90%", backgroundColor: "var(--bg-card, #fff)" }}>
-            <h3 className="h3">Vérification de {verifyTarget.name}</h3>
-            <p className="cap">Mise à jour auditable du statut marketplace.</p>
+            <h3 className="h3">{t("marketplace.verifyProviderTitle", { name: verifyTarget.name })}</h3>
+            <p className="cap">{t("marketplace.verifyProviderSubtitle")}</p>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Nouveau statut</label>
+              <label className="lbl">{t("marketplace.newStatus")}</label>
               <select
                 className="inp"
                 value={verifyStatus}
                 onChange={(e) => setVerifyStatus(e.target.value as ProviderStatus)}
                 style={{ width: "100%" }}
               >
-                <option value="under_review">En cours d'examen (under_review)</option>
-                <option value="verified">Vérifié (verified)</option>
-                <option value="active">Actif & Visible (active)</option>
-                <option value="suspended">Suspendu (suspended)</option>
-                <option value="revoked">Révoqué (revoked)</option>
+                {(["under_review", "verified", "active", "suspended", "revoked"] as const).map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
               </select>
             </div>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Niveau de vérification</label>
+              <label className="lbl">{t("marketplace.verificationTier")}</label>
               <select
                 className="inp"
                 value={verifyTier}
-                onChange={(e) => setVerifyTier(e.target.value as any)}
+                onChange={(e) => setVerifyTier(e.target.value as "basic" | "standard" | "certified")}
                 style={{ width: "100%" }}
               >
-                <option value="basic">Basique (déclaratif)</option>
-                <option value="standard">Standard (RC + ICE vérifiés)</option>
-                <option value="certified">Certifié (Contrôle complet + audit)</option>
+                {(["basic", "standard", "certified"] as const).map((tr) => (
+                  <option key={tr} value={tr}>{tr}</option>
+                ))}
               </select>
             </div>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Notes d'audit obligatoires</label>
+              <label className="lbl">{t("marketplace.auditNotesRequired")}</label>
               <textarea
                 className="inp"
                 rows={3}
-                placeholder="Explication de la décision, références des documents vérifiés..."
+                placeholder={t("marketplace.auditNotesPlaceholder")}
                 value={verifyNotes}
                 onChange={(e) => setVerifyNotes(e.target.value)}
                 style={{ width: "100%" }}
@@ -320,44 +320,44 @@ export function AdminMarketplaceClient({
 
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 18 }}>
               <button className="btn b-ghost" onClick={() => setVerifyTarget(null)}>
-                Annuler
+                {t("common.cancel")}
               </button>
               <button className="btn b-pri" disabled={loading || !verifyNotes.trim()} onClick={handleVerifySubmit}>
-                {loading ? "Enregistrement..." : "Confirmer la décision"}
+                {loading ? t("marketplace.submitting") : t("marketplace.resolve")}
               </button>
             </div>
           </div>
         </div>
       ) : null}
 
-      {/* Modal Résolution Litige */}
+      {/* Modal Dispute Resolution */}
       {disputeTarget ? (
         <div className="modal-backdrop" style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>
           <div className="card pad" style={{ width: 440, maxWidth: "90%", backgroundColor: "var(--bg-card, #fff)" }}>
-            <h3 className="h3">Résolution du litige {disputeTarget.reference}</h3>
-            <p className="cap">Commande: {disputeTarget.orderNumber} · Montant: <Money minor={disputeTarget.claimAmountMinor} /></p>
+            <h3 className="h3">{t("marketplace.disputeResolutionTitle", { reference: disputeTarget.reference })}</h3>
+            <p className="cap">{t("marketplace.disputeOrderSummary", { orderNumber: disputeTarget.orderNumber })} <Money minor={disputeTarget.claimAmountMinor} locale={locale} /></p>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Décision d'arbitrage</label>
+              <label className="lbl">{t("marketplace.arbitrationDecision")}</label>
               <select
                 className="inp"
                 value={disputeAction}
-                onChange={(e) => setDisputeAction(e.target.value as any)}
+                onChange={(e) => setDisputeAction(e.target.value as "refund_full" | "refund_partial" | "rejected" | "mutual_agreement")}
                 style={{ width: "100%" }}
               >
-                <option value="refund_partial">Remboursement partiel validé</option>
-                <option value="refund_full">Remboursement intégral validé</option>
-                <option value="mutual_agreement">Accord amiable trouvé</option>
-                <option value="rejected">Rejet de la réclamation</option>
+                <option value="refund_partial">{t("marketplace.refundPartial")}</option>
+                <option value="refund_full">{t("marketplace.refundFull")}</option>
+                <option value="mutual_agreement">{t("marketplace.mutualAgreement")}</option>
+                <option value="rejected">{t("marketplace.rejectClaim")}</option>
               </select>
             </div>
 
             <div style={{ marginTop: 14 }}>
-              <label className="lbl">Motif de la décision</label>
+              <label className="lbl">{t("marketplace.decisionReason")}</label>
               <textarea
                 className="inp"
                 rows={3}
-                placeholder="Détails de l'arbitrage rendu par l'administrateur..."
+                placeholder={t("marketplace.arbitrationPlaceholder")}
                 value={disputeResolution}
                 onChange={(e) => setDisputeResolution(e.target.value)}
                 style={{ width: "100%" }}
@@ -366,10 +366,10 @@ export function AdminMarketplaceClient({
 
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 18 }}>
               <button className="btn b-ghost" onClick={() => setDisputeTarget(null)}>
-                Annuler
+                {t("common.cancel")}
               </button>
               <button className="btn b-pri" disabled={loading || !disputeResolution.trim()} onClick={handleDisputeSubmit}>
-                {loading ? "Enregistrement..." : "Appliquer la résolution"}
+                {loading ? t("marketplace.submitting") : t("marketplace.resolve")}
               </button>
             </div>
           </div>

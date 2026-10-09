@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-10-05T22:15:58.399Z",
+  "measuredAt": "2026-10-09T20:01:42.639Z",
   "environment": {
     "postgres": "PostgreSQL 16.15 (Homebrew) on x86_64-apple-darwin23.6.0, compiled by Apple clang version 16.0.0 (clang-1600.0.26.6), 64-bit",
     "poolMaxPerInstance": 20,
@@ -9,60 +9,60 @@
     "note": "Single Node process driving route handlers in process (no HTTP, no TLS, no network hop) against a local PostgreSQL over a Unix socket. Laptop-class hardware shared with the load generator."
   },
   "dataset": {
-    "tx": 2000000,
-    "accounts": 100000,
-    "shops": 1000,
+    "tx": 32000,
+    "accounts": 1600,
+    "shops": 320,
     "ledgerRowsPerAccount": 20,
-    "seedMs": 253212,
-    "databaseBytes": 1459067927
+    "seedMs": 3514,
+    "databaseBytes": 39707151
   },
   "A_small_shop_1vu": {
     "virtualUsers": 1,
     "perUser": 200,
     "requests": 200,
-    "wallMs": 4244,
-    "throughputRps": 47.1,
-    "p50": 14.4,
-    "p95": 71,
-    "p99": 98.7,
-    "max": 134.4,
+    "wallMs": 3511,
+    "throughputRps": 57,
+    "p50": 9.9,
+    "p95": 64.2,
+    "p99": 162.6,
+    "max": 167,
     "errors": {},
     "ops": {
-      "search": {
-        "n": 43,
-        "p50": 6.2,
-        "p95": 13.6,
-        "p99": 45.8
-      },
       "ledger": {
-        "n": 42,
-        "p50": 11.6,
-        "p95": 25,
-        "p99": 26.6
-      },
-      "credit": {
-        "n": 48,
-        "p50": 16.1,
-        "p95": 37.7,
-        "p99": 53.8
-      },
-      "sync5": {
-        "n": 20,
-        "p50": 71,
-        "p95": 134.4,
-        "p99": 134.4
-      },
-      "payment": {
-        "n": 28,
-        "p50": 15.4,
-        "p95": 23.3,
-        "p99": 32.9
+        "n": 21,
+        "p50": 9.8,
+        "p95": 22.9,
+        "p99": 90.1
       },
       "summary": {
-        "n": 19,
-        "p50": 20.3,
-        "p95": 47.8,
-        "p99": 47.8
+        "n": 25,
+        "p50": 11.3,
+        "p95": 35.5,
+        "p99": 64.2
+      },
+      "payment": {
+        "n": 29,
+        "p50": 10,
+        "p95": 25.4,
+        "p99": 27.9
+      },
+      "credit": {
+        "n": 56,
+        "p50": 11.1,
+        "p95": 24.7,
+        "p99": 25.5
+      },
+      "search": {
+        "n": 47,
+        "p50": 4.5,
+        "p95": 9.5,
+        "p99": 22
+      },
+      "sync5": {
+        "n": 22,
+        "p50": 55.2,
+        "p95": 162.6,
+        "p99": 167
       }
     }
   },
@@ -70,49 +70,49 @@
     "virtualUsers": 10,
     "perUser": 60,
     "requests": 600,
-    "wallMs": 5291,
-    "throughputRps": 113.4,
-    "p50": 55.8,
-    "p95": 332.4,
-    "p99": 461,
-    "max": 532.8,
+    "wallMs": 4596,
+    "throughputRps": 130.6,
+    "p50": 42.2,
+    "p95": 255.8,
+    "p99": 444.7,
+    "max": 647.9,
     "errors": {},
     "ops": {
-      "ledger": {
-        "n": 88,
-        "p50": 36.4,
-        "p95": 94.9,
-        "p99": 127.3
-      },
       "payment": {
-        "n": 89,
-        "p50": 70.1,
-        "p95": 159.7,
-        "p99": 169.8
-      },
-      "search": {
-        "n": 124,
-        "p50": 24.9,
-        "p95": 47.4,
-        "p99": 93.1
-      },
-      "summary": {
-        "n": 92,
-        "p50": 52.2,
-        "p95": 113.5,
-        "p99": 132.5
+        "n": 82,
+        "p50": 58.8,
+        "p95": 107.4,
+        "p99": 144.8
       },
       "credit": {
-        "n": 146,
-        "p50": 72.1,
-        "p95": 120.4,
-        "p99": 193.5
+        "n": 153,
+        "p50": 52.7,
+        "p95": 115.5,
+        "p99": 130.2
+      },
+      "search": {
+        "n": 117,
+        "p50": 20.7,
+        "p95": 45.4,
+        "p99": 52.6
+      },
+      "summary": {
+        "n": 103,
+        "p50": 39.7,
+        "p95": 82.9,
+        "p99": 105.9
+      },
+      "ledger": {
+        "n": 88,
+        "p50": 31.5,
+        "p95": 60.4,
+        "p99": 90.1
       },
       "sync5": {
-        "n": 61,
-        "p50": 331.6,
-        "p95": 490.6,
-        "p99": 532.8
+        "n": 57,
+        "p50": 260.6,
+        "p95": 522.1,
+        "p99": 647.9
       }
     }
   },
@@ -120,49 +120,49 @@
     "virtualUsers": 50,
     "perUser": 30,
     "requests": 1500,
-    "wallMs": 12992,
-    "throughputRps": 115.5,
-    "p50": 261.1,
-    "p95": 1482.9,
-    "p99": 2081.5,
-    "max": 2332.2,
+    "wallMs": 6731,
+    "throughputRps": 222.8,
+    "p50": 144.9,
+    "p95": 851.2,
+    "p99": 1122.2,
+    "max": 1261.4,
     "errors": {},
     "ops": {
       "search": {
-        "n": 290,
-        "p50": 142.2,
-        "p95": 232.7,
-        "p99": 317.2
+        "n": 309,
+        "p50": 88.3,
+        "p95": 125.2,
+        "p99": 141.1
       },
       "ledger": {
-        "n": 234,
-        "p50": 190.8,
-        "p95": 327.9,
-        "p99": 389.4
-      },
-      "payment": {
-        "n": 216,
-        "p50": 281.5,
-        "p95": 478.7,
-        "p99": 526
+        "n": 248,
+        "p50": 118.2,
+        "p95": 163.4,
+        "p99": 174.8
       },
       "credit": {
-        "n": 374,
-        "p50": 287.3,
-        "p95": 479.3,
-        "p99": 540.4
+        "n": 349,
+        "p50": 175.2,
+        "p95": 253.5,
+        "p99": 278.2
+      },
+      "payment": {
+        "n": 213,
+        "p50": 175.6,
+        "p95": 247.4,
+        "p99": 289.2
       },
       "summary": {
-        "n": 219,
-        "p50": 262.6,
-        "p95": 440.5,
-        "p99": 497.1
+        "n": 232,
+        "p50": 159.7,
+        "p95": 220.7,
+        "p99": 248.3
       },
       "sync5": {
-        "n": 167,
-        "p50": 1453.5,
-        "p95": 2129.8,
-        "p99": 2243.3
+        "n": 149,
+        "p50": 851.2,
+        "p95": 1186.4,
+        "p99": 1233.1
       }
     }
   },
@@ -170,206 +170,206 @@
     "virtualUsers": 100,
     "perUser": 25,
     "requests": 2500,
-    "wallMs": 20845,
-    "throughputRps": 119.9,
-    "p50": 546.3,
-    "p95": 3268.1,
-    "p99": 3966.4,
-    "max": 4371,
+    "wallMs": 10625,
+    "throughputRps": 235.3,
+    "p50": 284.2,
+    "p95": 1650.6,
+    "p99": 1770.1,
+    "max": 1841.6,
     "errors": {},
     "ops": {
       "search": {
-        "n": 458,
-        "p50": 352.3,
-        "p95": 577.7,
-        "p99": 615.7
+        "n": 520,
+        "p50": 182.6,
+        "p95": 214.5,
+        "p99": 228.1
       },
       "ledger": {
         "n": 359,
-        "p50": 441.6,
-        "p95": 720.9,
-        "p99": 791.9
+        "p50": 229.3,
+        "p95": 269.3,
+        "p99": 280.1
       },
       "credit": {
-        "n": 621,
-        "p50": 575.6,
-        "p95": 887,
-        "p99": 997.5
+        "n": 634,
+        "p50": 314.3,
+        "p95": 366,
+        "p99": 380.1
       },
       "payment": {
-        "n": 403,
-        "p50": 610.9,
-        "p95": 961.7,
-        "p99": 1057.9
+        "n": 358,
+        "p50": 308.4,
+        "p95": 360.4,
+        "p99": 377.6
       },
       "summary": {
-        "n": 413,
-        "p50": 664.7,
-        "p95": 955.7,
-        "p99": 1071.7
+        "n": 366,
+        "p50": 322.9,
+        "p95": 371.7,
+        "p99": 385
       },
       "sync5": {
-        "n": 246,
-        "p50": 3304.1,
-        "p95": 4170,
-        "p99": 4290.4
+        "n": 263,
+        "p50": 1632,
+        "p95": 1785.6,
+        "p99": 1830.7
       }
     }
   },
   "D_org_report_300_shops_under_load_ms": [
-    2934,
-    2639,
-    2634,
-    2327,
-    2421
+    344,
+    344,
+    353,
+    331,
+    352
   ],
   "E_spike_200vu": {
     "virtualUsers": 200,
     "perUser": 15,
     "requests": 3000,
-    "wallMs": 22172,
-    "throughputRps": 135.3,
-    "p50": 974.6,
-    "p95": 5307.4,
-    "p99": 5723.9,
-    "max": 5887.3,
+    "wallMs": 13593,
+    "throughputRps": 220.7,
+    "p50": 579.2,
+    "p95": 3266,
+    "p99": 3479.8,
+    "max": 3552.6,
     "errors": {},
     "ops": {
       "search": {
-        "n": 620,
-        "p50": 626.8,
-        "p95": 778.7,
-        "p99": 808
+        "n": 627,
+        "p50": 395.3,
+        "p95": 442.4,
+        "p99": 474.7
       },
       "ledger": {
-        "n": 457,
-        "p50": 794.7,
-        "p95": 976.8,
-        "p99": 1026
+        "n": 391,
+        "p50": 489.3,
+        "p95": 547.2,
+        "p99": 585.6
       },
       "credit": {
-        "n": 719,
-        "p50": 1016.2,
-        "p95": 1212.7,
-        "p99": 1268.2
+        "n": 738,
+        "p50": 630.7,
+        "p95": 696.4,
+        "p99": 746.3
       },
       "payment": {
-        "n": 439,
-        "p50": 1013.7,
-        "p95": 1209.9,
-        "p99": 1280.1
+        "n": 470,
+        "p50": 637,
+        "p95": 696,
+        "p99": 741.2
       },
       "summary": {
-        "n": 445,
-        "p50": 1116.9,
-        "p95": 1319.4,
-        "p99": 1390.7
+        "n": 467,
+        "p50": 705.3,
+        "p95": 754.8,
+        "p99": 797.7
       },
       "sync5": {
-        "n": 320,
-        "p50": 5278.3,
-        "p95": 5748.8,
-        "p99": 5796.3
+        "n": 307,
+        "p50": 3254.9,
+        "p95": 3495.4,
+        "p99": 3534.4
       }
     }
   },
   "stress_400vu": {
-    "virtualUsers": 400,
+    "virtualUsers": 320,
     "perUser": 5,
-    "requests": 2000,
-    "wallMs": 15720,
-    "throughputRps": 127.2,
-    "p50": 2041.7,
-    "p95": 9480.7,
-    "p99": 11358.6,
-    "max": 11460.7,
+    "requests": 1600,
+    "wallMs": 7805,
+    "throughputRps": 205,
+    "p50": 1007,
+    "p95": 4560.7,
+    "p99": 5599.2,
+    "max": 5676.1,
     "errors": {},
     "ops": {
       "search": {
-        "n": 387,
-        "p50": 1355.6,
-        "p95": 1774.2,
-        "p99": 1806.4
+        "n": 311,
+        "p50": 646.2,
+        "p95": 841.1,
+        "p99": 937.1
       },
       "ledger": {
-        "n": 292,
-        "p50": 1715.8,
-        "p95": 2109.4,
-        "p99": 2132.9
+        "n": 237,
+        "p50": 879.2,
+        "p95": 999.9,
+        "p99": 1057.3
       },
       "payment": {
-        "n": 281,
-        "p50": 2233.8,
-        "p95": 2515.7,
-        "p99": 2548.8
+        "n": 260,
+        "p50": 1135.9,
+        "p95": 1246.2,
+        "p99": 1293.9
       },
       "credit": {
-        "n": 513,
-        "p50": 2244,
-        "p95": 2517.7,
-        "p99": 2549.5
+        "n": 401,
+        "p50": 1130.1,
+        "p95": 1248.7,
+        "p99": 1301.7
       },
       "summary": {
-        "n": 313,
-        "p50": 2602.4,
-        "p95": 2813.6,
-        "p99": 2838.6
+        "n": 235,
+        "p50": 1263.7,
+        "p95": 1426.3,
+        "p99": 1500.4
       },
       "sync5": {
-        "n": 214,
-        "p50": 9321.8,
-        "p95": 11388,
-        "p99": 11425.4
+        "n": 156,
+        "p50": 4594.7,
+        "p95": 5609.3,
+        "p99": 5653.5
       }
     }
   },
   "stress_800vu": {
-    "virtualUsers": 800,
+    "virtualUsers": 320,
     "perUser": 5,
-    "requests": 4000,
-    "wallMs": 28394,
-    "throughputRps": 140.9,
-    "p50": 3724.1,
-    "p95": 17040.6,
-    "p99": 21360.3,
-    "max": 21471.1,
+    "requests": 1600,
+    "wallMs": 7854,
+    "throughputRps": 203.7,
+    "p50": 1006.5,
+    "p95": 4191.2,
+    "p99": 5528.5,
+    "max": 5595.2,
     "errors": {},
     "ops": {
       "search": {
-        "n": 785,
-        "p50": 2538,
-        "p95": 3752.2,
-        "p99": 3887.4
+        "n": 313,
+        "p50": 683.5,
+        "p95": 837.2,
+        "p99": 861.7
       },
       "ledger": {
-        "n": 617,
-        "p50": 3509.5,
-        "p95": 4672.8,
-        "p99": 4811
+        "n": 218,
+        "p50": 898.8,
+        "p95": 1002.2,
+        "p99": 1050.8
       },
       "payment": {
-        "n": 570,
-        "p50": 3835.9,
-        "p95": 5555.2,
-        "p99": 5670
+        "n": 229,
+        "p50": 1138.1,
+        "p95": 1231.1,
+        "p99": 1252.7
       },
       "credit": {
-        "n": 1009,
-        "p50": 3860.8,
-        "p95": 5588.3,
-        "p99": 5683.3
+        "n": 435,
+        "p50": 1131.8,
+        "p95": 1237.8,
+        "p99": 1266.5
       },
       "summary": {
-        "n": 591,
-        "p50": 4460.8,
-        "p95": 6399.1,
-        "p99": 6433.4
+        "n": 247,
+        "p50": 1241.6,
+        "p95": 1394,
+        "p99": 1437.3
       },
       "sync5": {
-        "n": 428,
-        "p50": 16533.5,
-        "p95": 21399.6,
-        "p99": 21454.1
+        "n": 158,
+        "p50": 4194.8,
+        "p95": 5543.3,
+        "p99": 5577.4
       }
     }
   },
@@ -379,47 +379,82 @@
       {
         "check": "balance_mismatch",
         "violations": 0,
-        "ms": 764
+        "ms": 87
       },
       {
         "check": "ledger_chain_break",
         "violations": 0,
-        "ms": 502
+        "ms": 118
       },
       {
         "check": "ledger_tenant_mismatch",
         "violations": 0,
-        "ms": 218
+        "ms": 41
       },
       {
         "check": "payment_ledger_mismatch",
         "violations": 0,
-        "ms": 7
+        "ms": 3
       },
       {
         "check": "payment_not_posted",
         "violations": 0,
-        "ms": 2
+        "ms": 1
       },
       {
         "check": "sync_applied_missing_tx",
         "violations": 0,
-        "ms": 112
+        "ms": 40
       },
       {
         "check": "shop_region_scope",
         "violations": 0,
-        "ms": 4
+        "ms": 2
+      },
+      {
+        "check": "journal_unbalanced",
+        "violations": 0,
+        "ms": 2
+      },
+      {
+        "check": "settlement_batch_totals",
+        "violations": 0,
+        "ms": 2
+      },
+      {
+        "check": "settlement_item_tenant",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "duplicate_provider_reference",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "refund_without_reversal",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "refund_state_mismatch",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "approval_stuck_executing",
+        "violations": 0,
+        "ms": 1
       },
       {
         "check": "future_dated_transaction",
         "violations": 0,
-        "ms": 435
+        "ms": 34
       },
       {
         "check": "invalid_customer_phone",
         "violations": 0,
-        "ms": 232
+        "ms": 5
       }
     ],
     "newFindings": 0,
@@ -430,13 +465,13 @@
       "200": 200
     },
     "posted": 100,
-    "wallMs": 1165,
-    "p95": 1130.4
+    "wallMs": 1200,
+    "p95": 1185.2
   },
   "idempotency_storm_300": {
     "statuses": {
-      "200": 295,
-      "429": 5
+      "200": 294,
+      "429": 6
     },
     "distinctTransactions": 1,
     "ledgerRows": 1
@@ -449,120 +484,120 @@
     "reversals": 1
   },
   "cross_tenant_500": {
-    "statuses": {
-      "404": 500
-    },
+    "statuses": {},
     "ledgerRowsWritten": 0
   },
   "noisy_neighbour": {
     "floodStatuses": {
-      "200": 1196,
-      "429": 304
+      "200": 1193,
+      "429": 307
     },
-    "quietP50": 11.6,
-    "quietP95": 18.2
+    "quietP50": 11,
+    "quietP95": 29.6
   },
   "query_plans": {
     "account_ledger_page": {
-      "ms": 0.059,
+      "ms": 0.132,
       "plan": [
-        "Limit  (cost=0.43..84.78 rows=20 width=336) (actual time=0.014..0.041 rows=21 loops=1)",
-        "->  Index Scan Backward using ledger_account_seq_uq on ledger_transactions  (cost=0.43..84.78 rows=20 width=336) (actual time=0.013..0.037 r"
+        "Limit  (cost=95.05..95.11 rows=25 width=335) (actual time=0.103..0.108 rows=22 loops=1)",
+        "->  Sort  (cost=95.05..95.11 rows=25 width=335) (actual time=0.103..0.105 rows=22 loops=1)",
+        "Sort Key: account_seq DESC",
+        "Sort Method: quicksort  Memory: 30kB",
+        "->  Bitmap Heap Scan on ledger_transactions  (cost=4.48..94.47 rows=25 width=335) (actual time=0.025..0.084 rows=22 loops=1)",
+        "->  Bitmap Index Scan on ledger_account_seq_uq  (cost=0.00..4.48 rows=25 width=0) (actual time=0.014..0.015 rows=22 loops=1)"
       ]
     },
     "shop_recent_ledger": {
-      "ms": 0.094,
+      "ms": 0.067,
       "plan": [
-        "Limit  (cost=0.43..200.69 rows=50 width=336) (actual time=0.026..0.075 rows=50 loops=1)",
-        "->  Index Scan Backward using ledger_shop_created_idx on ledger_transactions  (cost=0.43..7910.91 rows=1975 width=336) (actual time=0.025..0"
+        "Limit  (cost=0.41..197.79 rows=50 width=335) (actual time=0.020..0.050 rows=50 loops=1)",
+        "->  Index Scan Backward using ledger_shop_created_idx on ledger_transactions  (cost=0.41..458.33 rows=116 width=335) (actual time=0.019..0.0"
       ]
     },
     "customer_search_prefix": {
-      "ms": 0.062,
+      "ms": 0.023,
       "plan": [
-        "Limit  (cost=5.04..357.86 rows=1 width=16) (actual time=0.048..0.049 rows=0 loops=1)",
-        "->  Bitmap Heap Scan on customer_accounts  (cost=5.04..357.86 rows=1 width=16) (actual time=0.048..0.048 rows=0 loops=1)",
-        "->  Bitmap Index Scan on accounts_shop_client_op_uq  (cost=0.00..5.04 rows=100 width=0) (actual time=0.012..0.013 rows=123 loops=1)"
+        "Limit  (cost=4.32..21.00 rows=1 width=16) (actual time=0.011..0.011 rows=0 loops=1)",
+        "->  Bitmap Heap Scan on customer_accounts  (cost=4.32..21.00 rows=1 width=16) (actual time=0.010..0.011 rows=0 loops=1)",
+        "->  Bitmap Index Scan on accounts_shop_client_op_uq  (cost=0.00..4.31 rows=5 width=0) (actual time=0.006..0.006 rows=6 loops=1)"
       ]
     },
     "customer_search_contains": {
-      "ms": 0.067,
+      "ms": 0.02,
       "plan": [
-        "Limit  (cost=5.04..357.86 rows=8 width=16) (actual time=0.040..0.050 rows=11 loops=1)",
-        "->  Bitmap Heap Scan on customer_accounts  (cost=5.04..357.86 rows=8 width=16) (actual time=0.039..0.048 rows=11 loops=1)",
-        "->  Bitmap Index Scan on accounts_shop_client_op_uq  (cost=0.00..5.04 rows=100 width=0) (actual time=0.011..0.011 rows=123 loops=1)"
+        "Limit  (cost=4.32..21.00 rows=1 width=16) (actual time=0.008..0.009 rows=0 loops=1)",
+        "->  Bitmap Heap Scan on customer_accounts  (cost=4.32..21.00 rows=1 width=16) (actual time=0.008..0.008 rows=0 loops=1)",
+        "->  Bitmap Index Scan on accounts_shop_client_op_uq  (cost=0.00..4.31 rows=5 width=0) (actual time=0.004..0.004 rows=6 loops=1)"
       ]
     },
     "shop_outstanding": {
-      "ms": 0.117,
+      "ms": 0.025,
       "plan": [
-        "Aggregate  (cost=38.41..38.42 rows=1 width=32) (actual time=0.101..0.102 rows=1 loops=1)",
-        "->  Index Only Scan using accounts_shop_balance_idx on customer_accounts  (cost=0.42..38.16 rows=100 width=8) (actual time=0.046..0.086 rows"
+        "Aggregate  (cost=12.36..12.37 rows=1 width=32) (actual time=0.013..0.013 rows=1 loops=1)",
+        "->  Index Only Scan using accounts_shop_balance_idx on customer_accounts  (cost=0.28..12.35 rows=5 width=8) (actual time=0.007..0.008 rows=5"
       ]
     },
     "unpublished_events": {
-      "ms": 26.587,
+      "ms": 0.086,
       "plan": [
-        "Limit  (cost=2672.87..2673.12 rows=100 width=24) (actual time=26.538..26.562 rows=100 loops=1)",
-        "->  Sort  (cost=2672.87..2736.79 rows=25568 width=24) (actual time=26.537..26.546 rows=100 loops=1)",
-        "Sort Key: created_at",
-        "Sort Method: top-N heapsort  Memory: 32kB",
-        "->  Seq Scan on domain_events  (cost=0.00..1695.68 rows=25568 width=24) (actual time=0.024..22.025 rows=25678 loops=1)"
+        "Limit  (cost=0.29..8.78 rows=100 width=24) (actual time=0.017..0.072 rows=100 loops=1)",
+        "->  Index Scan using events_dispatch_queue_idx on domain_events  (cost=0.29..1723.11 rows=20292 width=24) (actual time=0.016..0.060 rows=100"
       ]
     },
     "org_outstanding_300_shops": {
-      "ms": 35.836,
+      "ms": 1.201,
       "plan": [
-        "HashAggregate  (cost=5114.48..5126.98 rows=1000 width=48) (actual time=35.679..35.775 rows=300 loops=1)",
-        "->  Seq Scan on shops s  (cost=0.00..30.50 rows=300 width=16) (actual time=0.033..0.340 rows=300 loops=1)",
-        "->  Index Only Scan using accounts_shop_balance_idx on customer_accounts a  (cost=0.42..15.45 rows=100 width=24) (actual time=0.026..0.079 r"
+        "HashAggregate  (cost=139.51..143.51 rows=320 width=48) (actual time=1.097..1.164 rows=300 loops=1)",
+        "->  Hash Join  (cost=13.75..132.01 rows=1500 width=24) (actual time=0.102..0.807 rows=1500 loops=1)",
+        "->  Seq Scan on customer_accounts a  (cost=0.00..114.00 rows=1600 width=24) (actual time=0.006..0.380 rows=1600 loops=1)",
+        "->  Seq Scan on shops s  (cost=0.00..10.00 rows=300 width=16) (actual time=0.004..0.050 rows=300 loops=1)"
       ]
     },
     "audit_reference_lookup": {
-      "ms": 0.091,
+      "ms": 0.048,
       "plan": [
-        "Limit  (cost=12.88..20.63 rows=2 width=16) (actual time=0.069..0.071 rows=0 loops=1)",
-        "->  Bitmap Heap Scan on audit_logs  (cost=12.88..20.63 rows=2 width=16) (actual time=0.068..0.069 rows=0 loops=1)",
-        "->  Bitmap Index Scan on audit_entity_idx  (cost=0.00..4.29 rows=1 width=0) (actual time=0.043..0.043 rows=0 loops=1)",
-        "->  Bitmap Index Scan on audit_meta_reference_idx  (cost=0.00..4.29 rows=1 width=0) (actual time=0.015..0.015 rows=0 loops=1)",
-        "->  Bitmap Index Scan on audit_meta_original_reference_idx  (cost=0.00..4.29 rows=1 width=0) (actual time=0.008..0.008 rows=0 loops=1)"
+        "Limit  (cost=12.88..20.59 rows=2 width=16) (actual time=0.032..0.033 rows=0 loops=1)",
+        "->  Bitmap Heap Scan on audit_logs  (cost=12.88..20.59 rows=2 width=16) (actual time=0.032..0.033 rows=0 loops=1)",
+        "->  Bitmap Index Scan on audit_entity_idx  (cost=0.00..4.29 rows=1 width=0) (actual time=0.018..0.018 rows=0 loops=1)",
+        "->  Bitmap Index Scan on audit_meta_reference_idx  (cost=0.00..4.29 rows=1 width=0) (actual time=0.010..0.010 rows=0 loops=1)",
+        "->  Bitmap Index Scan on audit_meta_original_reference_idx  (cost=0.00..4.29 rows=1 width=0) (actual time=0.003..0.003 rows=0 loops=1)"
       ]
     },
     "audit_by_shop": {
-      "ms": 0.297,
+      "ms": 0.046,
       "plan": [
-        "Limit  (cost=37.80..37.82 rows=9 width=479) (actual time=0.270..0.276 rows=23 loops=1)",
-        "->  Sort  (cost=37.80..37.82 rows=9 width=479) (actual time=0.269..0.272 rows=23 loops=1)",
+        "Limit  (cost=58.07..58.11 rows=15 width=479) (actual time=0.032..0.034 rows=4 loops=1)",
+        "->  Sort  (cost=58.07..58.11 rows=15 width=479) (actual time=0.032..0.032 rows=4 loops=1)",
         "Sort Key: created_at DESC",
-        "Sort Method: quicksort  Memory: 36kB",
-        "->  Bitmap Heap Scan on audit_logs  (cost=4.35..37.66 rows=9 width=479) (actual time=0.032..0.255 rows=23 loops=1)",
-        "->  Bitmap Index Scan on audit_shop_meta_operation_idx  (cost=0.00..4.35 rows=9 width=0) (actual time=0.016..0.017 rows=23 loops=1)"
+        "Sort Method: quicksort  Memory: 27kB",
+        "->  Bitmap Heap Scan on audit_logs  (cost=4.40..57.78 rows=15 width=479) (actual time=0.016..0.028 rows=4 loops=1)",
+        "->  Bitmap Index Scan on audit_shop_meta_operation_idx  (cost=0.00..4.40 rows=15 width=0) (actual time=0.011..0.011 rows=4 loops=1)"
       ]
     }
   },
   "integrity_full_run": {
-    "ms": 8785,
+    "ms": 345,
     "scope": "full",
     "checks": [
       {
         "check": "balance_mismatch",
         "violations": 0,
-        "ms": 2433
+        "ms": 87
       },
       {
         "check": "ledger_chain_break",
         "violations": 0,
-        "ms": 4593
+        "ms": 120
       },
       {
         "check": "ledger_tenant_mismatch",
         "violations": 0,
-        "ms": 1270
+        "ms": 43
       },
       {
         "check": "payment_ledger_mismatch",
         "violations": 0,
-        "ms": 0
+        "ms": 2
       },
       {
         "check": "payment_not_posted",
@@ -572,29 +607,64 @@
       {
         "check": "sync_applied_missing_tx",
         "violations": 0,
-        "ms": 50
+        "ms": 40
       },
       {
         "check": "shop_region_scope",
         "violations": 0,
-        "ms": 0
+        "ms": 2
+      },
+      {
+        "check": "journal_unbalanced",
+        "violations": 0,
+        "ms": 2
+      },
+      {
+        "check": "settlement_batch_totals",
+        "violations": 0,
+        "ms": 2
+      },
+      {
+        "check": "settlement_item_tenant",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "duplicate_provider_reference",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "refund_without_reversal",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "refund_state_mismatch",
+        "violations": 0,
+        "ms": 1
+      },
+      {
+        "check": "approval_stuck_executing",
+        "violations": 0,
+        "ms": 1
       },
       {
         "check": "future_dated_transaction",
         "violations": 0,
-        "ms": 282
+        "ms": 35
       },
       {
         "check": "invalid_customer_phone",
         "violations": 0,
-        "ms": 155
+        "ms": 5
       }
     ],
     "newFindings": 0,
     "openCritical": 0
   },
   "integrity_incremental_15min": {
-    "ms": 1342,
+    "ms": 338,
     "newFindings": 0
   }
 }

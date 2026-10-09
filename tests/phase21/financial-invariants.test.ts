@@ -58,13 +58,13 @@ describe("Phase 21: Critical Financial Boundary Invariants", () => {
       quoteId: rfq.id,
       providerMerchantId: providerCtx.shop.merchantId,
       validUntil: new Date(Date.now() + 86400000),
-      lines: [{ id: rfq.lines[0].id, unitPriceMinor: 50000 }],
+      lines: [{ id: rfq.lines[0]!.id, unitPriceMinor: 50000 }],
     });
 
-    const accepted = await acceptQuote(db, buyerCtx, quoted.id);
+    const accepted = await acceptQuote(db, buyerCtx, quoted!.id);
 
     const order = await createOrderFromQuote(db, buyerCtx, {
-      quoteId: accepted.id,
+      quoteId: accepted!.id,
       clientOperationId: "op-fin-inv-001",
     });
 

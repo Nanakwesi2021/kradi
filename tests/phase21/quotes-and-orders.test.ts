@@ -43,7 +43,7 @@ describe("Phase 21: Marketplace Quotes & Orders Workflow", () => {
     expect(rfq.lines.length).toBe(1);
 
     // 2. Provider provides pricing quote
-    const lineId = rfq.lines[0].id;
+    const lineId = rfq.lines[0]!.id;
     const quoted = await provideQuote(db, {
       quoteId: rfq.id,
       providerMerchantId: providerCtx.shop.merchantId,
@@ -59,20 +59,22 @@ describe("Phase 21: Marketplace Quotes & Orders Workflow", () => {
       ],
     });
 
-    expect(quoted.status).toBe("quoted");
+    expect(quoted).toBeDefined();
+    expect(quoted!.status).toBe("quoted");
     // subtotal = 50 * 280.00 = 14,000.00 MAD (1,400,000 minor)
-    expect(quoted.subtotalMinor).toBe(1400000);
-    expect(quoted.shippingMinor).toBe(15000);
-    expect(quoted.totalMinor).toBe(1415000);
+    expect(quoted!.subtotalMinor).toBe(1400000);
+    expect(quoted!.shippingMinor).toBe(15000);
+    expect(quoted!.totalMinor).toBe(1415000);
 
     // 3. Buyer accepts quote
-    const accepted = await acceptQuote(db, buyerCtx, quoted.id);
-    expect(accepted.status).toBe("accepted");
-    expect(accepted.acceptedAt).not.toBeNull();
+    const accepted = await acceptQuote(db, buyerCtx, quoted!.id);
+    expect(accepted).toBeDefined();
+    expect(accepted!.status).toBe("accepted");
+    expect(accepted!.acceptedAt).not.toBeNull();
 
     // 4. Buyer creates order from accepted quote
     const order = await createOrderFromQuote(db, buyerCtx, {
-      quoteId: accepted.id,
+      quoteId: accepted!.id,
       clientOperationId: "op-rfq-order-001",
       deliveryNotes: "Livrer le matin avant 11h.",
       shippingAddress: {
@@ -93,7 +95,8 @@ describe("Phase 21: Marketplace Quotes & Orders Workflow", () => {
       providerCtx.shop.merchantId,
       "confirmed"
     );
-    expect(confirmed.status).toBe("confirmed");
+    expect(confirmed).toBeDefined();
+    expect(confirmed!.status).toBe("confirmed");
 
     const processing = await transitionOrderStatus(
       db,
@@ -101,7 +104,8 @@ describe("Phase 21: Marketplace Quotes & Orders Workflow", () => {
       providerCtx.shop.merchantId,
       "processing"
     );
-    expect(processing.status).toBe("processing");
+    expect(processing).toBeDefined();
+    expect(processing!.status).toBe("processing");
 
     const fulfilling = await transitionOrderStatus(
       db,
@@ -109,7 +113,8 @@ describe("Phase 21: Marketplace Quotes & Orders Workflow", () => {
       providerCtx.shop.merchantId,
       "fulfilling"
     );
-    expect(fulfilling.status).toBe("fulfilling");
+    expect(fulfilling).toBeDefined();
+    expect(fulfilling!.status).toBe("fulfilling");
 
     const completed = await transitionOrderStatus(
       db,
@@ -117,8 +122,9 @@ describe("Phase 21: Marketplace Quotes & Orders Workflow", () => {
       providerCtx.shop.merchantId,
       "completed"
     );
-    expect(completed.status).toBe("completed");
-    expect(completed.completedAt).not.toBeNull();
+    expect(completed).toBeDefined();
+    expect(completed!.status).toBe("completed");
+    expect(completed!.completedAt).not.toBeNull();
   });
 
   it("supports direct ordering with idempotency deduplication", async () => {

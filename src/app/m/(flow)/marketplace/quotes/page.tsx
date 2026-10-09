@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { Header } from "@/components/ui/Header";
-import { requireMerchant, pageTitle } from "@/server/page";
+import { requireMerchant, pageTitle, getT } from "@/server/page";
 import { getDb } from "@/server/db/client";
 import { marketplaceQuotes, marketplaceProviders } from "@/server/db/schema";
 import { MerchantQuotesClient } from "@/features/marketplace/MerchantQuotesClient";
@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function MarketplaceQuotesPage() {
   const ctx = await requireMerchant();
   const db = await getDb();
+  const t = await getT();
 
   const quotes = await db
     .select({
@@ -34,7 +35,7 @@ export default async function MarketplaceQuotesPage() {
 
   return (
     <>
-      <Header title="Mes Devis · طلبات عروض الأسعار" backHref="/m/marketplace" backLabel="Marketplace" />
+      <Header title={t("marketplace.myQuotes")} backHref="/m/marketplace" backLabel={t("marketplace.title")} />
       <MerchantQuotesClient initialQuotes={quotes} />
     </>
   );

@@ -30,7 +30,7 @@
     "ledgerRows": 10758,
     "customers": 340,
     "stoppedCustomers": 59,
-    "buildMs": 13476
+    "buildMs": 5486
   },
   "backtest": {
     "note": "pooled over all synthetic shops",
@@ -39,7 +39,7 @@
       "stepDays": 7,
       "horizonDays": 14
     },
-    "durationMs": 9445,
+    "durationMs": 4560,
     "delay": {
       "payment-delay/1": {
         "n": 3114,
@@ -188,12 +188,12 @@
   },
   "storedEvaluation": {
     "snapshots": 26,
-    "snapshotMs": 96888,
+    "snapshotMs": 29262,
     "outcomes": {
       "customer": 16368,
       "shop": 44
     },
-    "outcomesMs": 102609,
+    "outcomesMs": 22361,
     "predictions": [
       {
         "model_id": "merchant-health",
@@ -221,17 +221,61 @@
       }
     ],
     "delay": {
+      "payment-delay/3": {
+        "n": 5769,
+        "positives": 2027,
+        "baseRate": 0.351,
+        "brier": 0.164,
+        "auc": 0.829,
+        "threshold": 0.5,
+        "precision": 0.709,
+        "recall": 0.381,
+        "f1": 0.496,
+        "falsePositiveRate": 0.085,
+        "calibration": [
+          {
+            "bin": "0.0–0.2",
+            "n": 2379,
+            "meanPredicted": 0.085,
+            "observed": 0.075
+          },
+          {
+            "bin": "0.2–0.4",
+            "n": 1435,
+            "meanPredicted": 0.303,
+            "observed": 0.409
+          },
+          {
+            "bin": "0.4–0.6",
+            "n": 1440,
+            "meanPredicted": 0.487,
+            "observed": 0.585
+          },
+          {
+            "bin": "0.6–0.8",
+            "n": 286,
+            "meanPredicted": 0.663,
+            "observed": 0.689
+          },
+          {
+            "bin": "0.8–1.0",
+            "n": 239,
+            "meanPredicted": 0.933,
+            "observed": 0.946
+          }
+        ]
+      },
       "payment-delay/1": {
         "n": 1759,
-        "positives": 440,
-        "baseRate": 0.25,
+        "positives": 441,
+        "baseRate": 0.251,
         "brier": 0.14,
         "auc": 0.836,
         "threshold": 0.5,
-        "precision": 0.621,
-        "recall": 0.55,
-        "f1": 0.583,
-        "falsePositiveRate": 0.112,
+        "precision": 0.618,
+        "recall": 0.546,
+        "f1": 0.58,
+        "falsePositiveRate": 0.113,
         "calibration": [
           {
             "bin": "0.0–0.2",
@@ -243,7 +287,7 @@
             "bin": "0.2–0.4",
             "n": 245,
             "meanPredicted": 0.284,
-            "observed": 0.355
+            "observed": 0.363
           },
           {
             "bin": "0.4–0.6",
@@ -261,51 +305,7 @@
             "bin": "0.8–1.0",
             "n": 133,
             "meanPredicted": 0.936,
-            "observed": 0.737
-          }
-        ]
-      },
-      "payment-delay/3": {
-        "n": 5769,
-        "positives": 2026,
-        "baseRate": 0.351,
-        "brier": 0.164,
-        "auc": 0.829,
-        "threshold": 0.5,
-        "precision": 0.709,
-        "recall": 0.381,
-        "f1": 0.496,
-        "falsePositiveRate": 0.085,
-        "calibration": [
-          {
-            "bin": "0.0–0.2",
-            "n": 2379,
-            "meanPredicted": 0.085,
-            "observed": 0.074
-          },
-          {
-            "bin": "0.2–0.4",
-            "n": 1435,
-            "meanPredicted": 0.303,
-            "observed": 0.409
-          },
-          {
-            "bin": "0.4–0.6",
-            "n": 1440,
-            "meanPredicted": 0.487,
-            "observed": 0.586
-          },
-          {
-            "bin": "0.6–0.8",
-            "n": 286,
-            "meanPredicted": 0.663,
-            "observed": 0.689
-          },
-          {
-            "bin": "0.8–1.0",
-            "n": 239,
-            "meanPredicted": 0.933,
-            "observed": 0.946
+            "observed": 0.729
           }
         ]
       }
@@ -313,13 +313,13 @@
     "pattern": {
       "repayment-pattern/1": {
         "n": 7881,
-        "positives": 2751,
+        "positives": 2753,
         "baseRate": 0.349,
         "brier": 0.257,
         "auc": 0.652,
         "threshold": 0.5,
         "precision": 0.804,
-        "recall": 0.35,
+        "recall": 0.349,
         "f1": 0.487,
         "falsePositiveRate": 0.046,
         "calibration": [
@@ -425,13 +425,34 @@
       "level": "stable",
       "reference": {
         "insufficient_history": 773,
-        "behind_pattern": 899,
-        "within_pattern": 5128
+        "within_pattern": 5128,
+        "behind_pattern": 899
       },
       "current": {
+        "insufficient_history": 186,
         "within_pattern": 1557,
-        "behind_pattern": 297,
-        "insufficient_history": 186
+        "behind_pattern": 297
+      }
+    },
+    {
+      "modelId": "payment-delay",
+      "version": "payment-delay/3",
+      "outputPsi": 0.016,
+      "featurePsi": 0.015,
+      "level": "stable",
+      "reference": {
+        "0.0–0.2": 1620,
+        "0.2–0.4": 981,
+        "0.4–0.6": 929,
+        "0.8–1.0": 130,
+        "0.6–0.8": 189
+      },
+      "current": {
+        "0.2–0.4": 454,
+        "0.0–0.2": 759,
+        "0.6–0.8": 97,
+        "0.4–0.6": 501,
+        "0.8–1.0": 109
       }
     },
     {
@@ -442,39 +463,18 @@
       "level": "insufficient_data",
       "reference": {
         "0.0–0.2": 1069,
-        "0.8–1.0": 133,
         "0.4–0.6": 152,
+        "0.2–0.4": 245,
         "0.6–0.8": 160,
-        "0.2–0.4": 245
+        "0.8–1.0": 133
       },
       "current": {}
-    },
-    {
-      "modelId": "payment-delay",
-      "version": "payment-delay/3",
-      "outputPsi": 0.016,
-      "featurePsi": 0.015,
-      "level": "stable",
-      "reference": {
-        "0.0–0.2": 1620,
-        "0.8–1.0": 130,
-        "0.4–0.6": 929,
-        "0.2–0.4": 981,
-        "0.6–0.8": 189
-      },
-      "current": {
-        "0.6–0.8": 97,
-        "0.8–1.0": 109,
-        "0.4–0.6": 501,
-        "0.2–0.4": 454,
-        "0.0–0.2": 759
-      }
     }
   ],
   "fairness": {
     "health": {
       "modelId": "merchant-health",
-      "since": "2026-08-07T18:49:01.920Z",
+      "since": "2026-08-10T17:37:37.410Z",
       "n": 104,
       "overallAdverseRate": 0,
       "byLanguage": [
@@ -505,16 +505,16 @@
       ],
       "bySize": [
         {
-          "group": "small (<50 customers)",
-          "n": 26,
+          "group": "medium (50–299)",
+          "n": 78,
           "adverseRate": 0,
           "ratioToOverall": null,
           "falsePositiveShare": null,
           "review": false
         },
         {
-          "group": "medium (50–299)",
-          "n": 78,
+          "group": "small (<50 customers)",
+          "n": 26,
           "adverseRate": 0,
           "ratioToOverall": null,
           "falsePositiveShare": null,
@@ -524,7 +524,7 @@
     },
     "pattern": {
       "modelId": "repayment-pattern",
-      "since": "2026-08-07T18:49:01.920Z",
+      "since": "2026-08-10T17:37:37.410Z",
       "n": 8840,
       "overallAdverseRate": 0.135,
       "byLanguage": [
@@ -574,7 +574,7 @@
     },
     "delay": {
       "modelId": "payment-delay",
-      "since": "2026-08-07T18:49:01.920Z",
+      "since": "2026-08-10T17:37:37.410Z",
       "n": 5769,
       "overallAdverseRate": 0.189,
       "byLanguage": [
